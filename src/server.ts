@@ -68,6 +68,7 @@ const SESSION_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 const WEB_CLIENT_PATH = fileURLToPath(new URL("./web-client.js", import.meta.url));
 const DOCUMENT_EXPORT_PATH = fileURLToPath(new URL("./document-export.js", import.meta.url));
+const WEB_ANNOTATIONS_PATH = fileURLToPath(new URL("./web-annotations.js", import.meta.url));
 const MDMAID_ENTRY = fileURLToPath(import.meta.resolve("mdmaid"));
 const MDMAID_ROOT = resolve(dirname(MDMAID_ENTRY), "../..");
 const MDMAID_REQUIRE = createRequire(MDMAID_ENTRY);
@@ -89,6 +90,7 @@ export interface DeskServerOptions {
 export interface DeskServerDependencies {
   readWebClient?: (() => Promise<Buffer>) | undefined;
   readDocumentExport?: (() => Promise<Buffer>) | undefined;
+  readWebAnnotations?: (() => Promise<Buffer>) | undefined;
   startLiveSources?: (
     catalog: Catalog,
     options: LiveSourceCoordinatorOptions,
@@ -178,9 +180,10 @@ export async function startDeskServer(
     throw new Error("server token must contain at least 8 characters");
   }
   const sessionCookie = browserSessionCookieName(token);
-  const [webClient, documentExport] = await Promise.all([
+  const [webClient, documentExport, webAnnotations] = await Promise.all([
     (dependencies.readWebClient ?? (() => readFile(WEB_CLIENT_PATH)))(),
     (dependencies.readDocumentExport ?? (() => readFile(DOCUMENT_EXPORT_PATH)))(),
+    (dependencies.readWebAnnotations ?? (() => readFile(WEB_ANNOTATIONS_PATH)))(),
   ]);
 
   const events = new EventHub();
@@ -204,6 +207,7 @@ export async function startDeskServer(
       securePublicOrigin,
       webClient,
       documentExport,
+      webAnnotations,
       liveSources,
       previews,
     ).catch((error: unknown) => {
@@ -275,6 +279,7 @@ async function handleRequest(
   securePublicOrigin: boolean,
   webClient: Buffer,
   documentExport: Buffer,
+  webAnnotations: Buffer,
   liveSources: LiveSourceCoordinator | undefined,
   previews: PreviewSessions,
 ): Promise<void> {
@@ -419,7 +424,7 @@ async function handleRequest(
   }
 
   if (request.method === "GET" && url.pathname.startsWith("/assets/")) {
-    await serveAsset(response, url.pathname, webClient, documentExport);
+    await serveAsset(response, url.pathname, webClient, documentExport, webAnnotations);
     return;
   }
 
@@ -1814,6 +1819,7 @@ async function serveAsset(
   pathname: string,
   webClient: Buffer,
   documentExport: Buffer,
+  webAnnotations: Buffer,
 ): Promise<void> {
   if (pathname === "/assets/app.css") {
     sendAsset(response, "text/css; charset=utf-8", WEB_STYLES);
@@ -1825,6 +1831,10 @@ async function serveAsset(
   }
   if (pathname === "/assets/document-export.js") {
     sendAsset(response, "text/javascript; charset=utf-8", documentExport);
+    return;
+  }
+  if (pathname === "/assets/web-annotations.js") {
+    sendAsset(response, "text/javascript; charset=utf-8", webAnnotations);
     return;
   }
   if (pathname === "/assets/mermaid.min.js") {

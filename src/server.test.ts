@@ -1974,18 +1974,24 @@ test("escapes document tab titles and falls back for unknown documents", async (
 test("pins browser modules for the lifetime of a running server", async () => {
   let clientScript = "/* client build one */";
   let exportScript = "/* export build one */";
+  let annotationScript = "/* annotation build one */";
   const value = await fixture({}, {
     readWebClient: async () => Buffer.from(clientScript),
     readDocumentExport: async () => Buffer.from(exportScript),
+    readWebAnnotations: async () => Buffer.from(annotationScript),
   });
   try {
     clientScript = "/* client build two */";
     exportScript = "/* export build two */";
+    annotationScript = "/* annotation build two */";
     const response = await authorized(value, "/assets/app.js");
     assert.equal(response.status, 200);
     assert.equal(await response.text(), "/* client build one */");
     const exportResponse = await authorized(value, "/assets/document-export.js");
     assert.equal(await exportResponse.text(), "/* export build one */");
+    const annotationResponse = await authorized(value, "/assets/web-annotations.js");
+    assert.equal(annotationResponse.status, 200);
+    assert.equal(await annotationResponse.text(), "/* annotation build one */");
   } finally {
     await closeFixture(value);
   }

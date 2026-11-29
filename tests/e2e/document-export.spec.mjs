@@ -90,6 +90,43 @@ test("downloads one title-named file with pictures, diagrams and every patch, re
   }
 });
 
+test("keeps every patch when blank-space handwriting preserves the narrative layout", async ({ page, browser, desk }, testInfo) => {
+  await openDocument(page, desk);
+  await page.goto(`${desk.server.url}/d/${desk.document.id}?annotation-prototype=1`);
+  await page.locator("#change-view-document").click();
+  const paper = page.locator("#reader-content");
+  await expect(paper.locator(".mermaid svg")).toBeVisible();
+  const launcher = page.getByRole("button", { name: "Annotations", exact: true });
+  const tools = page.getByRole("dialog", { name: "Annotations", exact: true });
+  await launcher.click();
+  await tools.getByRole("button", { name: "Pen", exact: true }).click();
+  await paper.evaluate((p) => window.scrollBy(0, p.getBoundingClientRect().top - 300));
+  const bounds = await paper.boundingBox();
+  await page.mouse.move(bounds.x + 7, bounds.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 9, bounds.y + 100, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator(".annotation-ink")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await launcher.click();
+  await tools.getByLabel("Include annotations in exports").check();
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "download HTML" }).click();
+  const path = testInfo.outputPath("annotated-review.html");
+  await (await downloading).saveAs(path);
+  const offline = await browser.newContext({ offline: true, javaScriptEnabled: false });
+  try {
+    const reader = await offline.newPage();
+    await reader.goto(pathToFileURL(path).href);
+    await expect(reader.getByText("Offline document text.")).toBeVisible();
+    await expect(reader.locator(".annotation-export-ink")).toHaveCount(1);
+    await expect(reader.locator("pre").filter({ hasText: "first.ts" })).toHaveCount(1);
+    await expect(reader.locator("pre").filter({ hasText: "second.ts" })).toHaveCount(1);
+    await expect(reader.locator(".mermaid svg")).toBeVisible();
+    expect(await reader.locator("img").evaluateAll((images) => images.length === 3 && images.every((image) => image.complete && image.naturalWidth > 0))).toBe(true);
+  } finally { await offline.close(); }
+});
+
 test("print and Save as PDF prepare the full document and restore the reader after closing", async ({ page, desk }, testInfo) => {
   await openDocument(page, desk);
   const previousTitle = await page.title();

@@ -96,3 +96,54 @@ When a decision is pending, Web and TUI may submit the same feedback draft with
 the decision. The feedback submission and response link are committed in one
 SQLite transaction. Legacy review response items remain readable and are
 backfilled into the same feedback model during schema migration.
+
+## Annotation prototype
+
+Run `npm ci` and `npm run prototype:annotations` to start an isolated sample
+catalog on `127.0.0.1:4381`. Set `MDMAID_ANNOTATION_PORT` to choose another port.
+The sample source and private browser bootstrap are under
+`.agent-runs/annotation-prototype-live/`, which Git ignores. Establish a browser
+session with the token in `auth-token`, then use the printed document URL.
+Stop the foreground process with Ctrl-C.
+
+The `annotation-prototype=1` query parameter enables the experiment. Ordinary
+reader URLs retain their existing controls. A floating Annotate button stays
+at the bottom right of the reader. It opens the tools without shifting the
+document. Choosing a tool closes the panel and leaves that tool active; the
+button shows its name. Escape returns to Read mode and closes the panel.
+Highlight selects mapped text. Pen, Line, Circle, and Arrow draw on text,
+images, diagrams, and blank areas inside the document. The Color row chooses
+red, yellow, green, blue, purple, or black for new marks. Each mark retains its
+color in browser storage and exports. Existing marks keep their original colors.
+A stroke started in
+blank space uses the document page as its target. Undo removes the latest
+visual mark. Delete removes an individual mark;
+neither action deletes its canonical comment. Hide annotations changes only
+their visibility. A highlight's Comment action uses the existing feedback
+composer and Send feedback flow. Ink drawn after commenting on a highlight
+carries the same comment ID.
+
+Visual marks persist in this browser's storage, scoped to the document and
+original revision. They do not yet have server storage or a cross-device API.
+Download feedback JSON combines their excerpts and geometry with canonical
+feedback and labels drafts separately. Include annotations in exports adds
+static highlights, attached ink, and readable notes to HTML, Print, and
+Save as PDF. Text and blank-space handwriting preserves the original reader
+layout so that visible strokes stay aligned. The HTML remains selectable and
+works offline; narrow windows can scroll sideways through this preserved view.
+Change-review patches omitted from the narrative reader follow that view.
+Comment markers in exported HTML open their saved comments and labeled drafts
+using native browser popovers, including offline with JavaScript disabled.
+Close dismisses the popup; Escape and clicking outside also dismiss it. Comment
+text remains in the annotation notes for print/PDF.
+Clean exports remain the default.
+
+Revision changes, missing targets, and ambiguous targets leave the original
+mark in the list without placing it on current content. Flowing-text and
+blank-space ink are layout-specific; changed-layout marks stay explicit in
+the export notes. The prototype compares text block or document dimensions;
+complete line-layout fingerprints,
+original-view crops, asset-content digests, and physical touch/stylus testing
+remain work for the production design. Image identity currently follows the
+authorized media reference; changing image bytes at the same reference is
+not detected independently from a document revision.
