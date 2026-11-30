@@ -49,8 +49,11 @@ const test = base.extend({
   },
 });
 
-async function openDocument(page, desk) {
+async function openDocument(page, desk, { waitForLive = true } = {}) {
   await page.goto(`${desk.server.url}/d/${desk.document.id}?token=${desk.server.token}`);
+  // The initial open can refresh the reader after controls first become enabled.
+  // Tests that deliberately hold /opened release it at their own checkpoint.
+  if (waitForLive) await expect(page.locator("#live-status")).toHaveText(/connected/);
   await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
 }
 
@@ -104,7 +107,7 @@ test("downloads one title-named file with pictures, diagrams and every patch, re
 test("keeps every patch when blank-space handwriting preserves the narrative layout", async ({ page, browser, desk }, testInfo) => {
   const releaseOpened = await holdOpenedRequest(page);
   try {
-    await openDocument(page, desk);
+    await openDocument(page, desk, { waitForLive: false });
     await page.goto(`${desk.server.url}/d/${desk.document.id}?annotation-prototype=1`);
     await page.locator("#change-view-document").click();
     const paper = page.locator("#reader-content");
@@ -220,7 +223,7 @@ test("reports a missing picture without downloading or printing an incomplete do
   // so the initial live refresh arrives after the export has reported its error.
   const releaseOpened = await holdOpenedRequest(page);
   try {
-    await openDocument(page, desk);
+    await openDocument(page, desk, { waitForLive: false });
     await rm(desk.picture);
     let downloads = 0;
     page.on("download", () => downloads++);
@@ -332,7 +335,7 @@ test("does not download an export after the reader navigates away during prepara
   let mediaRequested;
   const requested = new Promise((resolve) => { mediaRequested = resolve; });
   try {
-    await openDocument(page, desk);
+    await openDocument(page, desk, { waitForLive: false });
     await page.route("**/media/**", async (route) => {
       if (route.request().resourceType() !== "fetch") return route.continue();
       mediaRequested();
@@ -381,6 +384,7 @@ test("embeds SVG image elements and rejects remote pictures without leaving a pa
 
 test("exports pictures through the selected Space", async ({ page, desk }) => {
   await page.goto(`${desk.server.url}/d/${desk.document.id}?space=export-test&token=${desk.server.token}`);
+  await expect(page.locator("#live-status")).toHaveText(/connected/);
   await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "download HTML" }).click();
