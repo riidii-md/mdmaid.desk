@@ -54,6 +54,17 @@ async function openDocument(page, desk) {
   await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
 }
 
+async function holdOpenedRequest(page) {
+  // Controls become available before recording the open triggers a live refresh.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  await page.route("**/api/v1/documents/*/opened", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  return release;
+}
+
 test("downloads one title-named file with pictures, diagrams and every patch, readable offline", async ({ page, browser, desk }, testInfo) => {
   await openDocument(page, desk);
   const downloading = page.waitForEvent("download");
@@ -91,40 +102,45 @@ test("downloads one title-named file with pictures, diagrams and every patch, re
 });
 
 test("keeps every patch when blank-space handwriting preserves the narrative layout", async ({ page, browser, desk }, testInfo) => {
-  await openDocument(page, desk);
-  await page.goto(`${desk.server.url}/d/${desk.document.id}?annotation-prototype=1`);
-  await page.locator("#change-view-document").click();
-  const paper = page.locator("#reader-content");
-  await expect(paper.locator(".mermaid svg")).toBeVisible();
-  const launcher = page.getByRole("button", { name: "Annotations", exact: true });
-  const tools = page.getByRole("dialog", { name: "Annotations", exact: true });
-  await launcher.click();
-  await tools.getByRole("button", { name: "Pen", exact: true }).click();
-  await paper.evaluate((p) => window.scrollBy(0, p.getBoundingClientRect().top - 300));
-  const bounds = await paper.boundingBox();
-  await page.mouse.move(bounds.x + 7, bounds.y + 30);
-  await page.mouse.down();
-  await page.mouse.move(bounds.x + 9, bounds.y + 100, { steps: 8 });
-  await page.mouse.up();
-  await expect(page.locator(".annotation-ink")).toHaveCount(1);
-  await page.keyboard.press("Escape");
-  await launcher.click();
-  await tools.getByLabel("Include annotations in exports").check();
-  const downloading = page.waitForEvent("download");
-  await page.getByRole("button", { name: "download HTML" }).click();
-  const path = testInfo.outputPath("annotated-review.html");
-  await (await downloading).saveAs(path);
-  const offline = await browser.newContext({ offline: true, javaScriptEnabled: false });
+  const releaseOpened = await holdOpenedRequest(page);
   try {
-    const reader = await offline.newPage();
-    await reader.goto(pathToFileURL(path).href);
-    await expect(reader.getByText("Offline document text.")).toBeVisible();
-    await expect(reader.locator(".annotation-export-ink")).toHaveCount(1);
-    await expect(reader.locator("pre").filter({ hasText: "first.ts" })).toHaveCount(1);
-    await expect(reader.locator("pre").filter({ hasText: "second.ts" })).toHaveCount(1);
-    await expect(reader.locator(".mermaid svg")).toBeVisible();
-    expect(await reader.locator("img").evaluateAll((images) => images.length === 3 && images.every((image) => image.complete && image.naturalWidth > 0))).toBe(true);
-  } finally { await offline.close(); }
+    await openDocument(page, desk);
+    await page.goto(`${desk.server.url}/d/${desk.document.id}?annotation-prototype=1`);
+    await page.locator("#change-view-document").click();
+    const paper = page.locator("#reader-content");
+    await expect(paper.locator(".mermaid svg")).toBeVisible();
+    const launcher = page.getByRole("button", { name: "Annotations", exact: true });
+    const tools = page.getByRole("dialog", { name: "Annotations", exact: true });
+    await launcher.click();
+    await tools.getByRole("button", { name: "Pen", exact: true }).click();
+    await paper.evaluate((p) => window.scrollBy(0, p.getBoundingClientRect().top - 300));
+    const bounds = await paper.boundingBox();
+    await page.mouse.move(bounds.x + 7, bounds.y + 30);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + 9, bounds.y + 100, { steps: 8 });
+    await page.mouse.up();
+    await expect(page.locator(".annotation-ink")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await launcher.click();
+    await tools.getByLabel("Include annotations in exports").check();
+    const downloading = page.waitForEvent("download");
+    await page.getByRole("button", { name: "download HTML" }).click();
+    const path = testInfo.outputPath("annotated-review.html");
+    await (await downloading).saveAs(path);
+    const offline = await browser.newContext({ offline: true, javaScriptEnabled: false });
+    try {
+      const reader = await offline.newPage();
+      await reader.goto(pathToFileURL(path).href);
+      await expect(reader.getByText("Offline document text.")).toBeVisible();
+      await expect(reader.locator(".annotation-export-ink")).toHaveCount(1);
+      await expect(reader.locator("pre").filter({ hasText: "first.ts" })).toHaveCount(1);
+      await expect(reader.locator("pre").filter({ hasText: "second.ts" })).toHaveCount(1);
+      await expect(reader.locator(".mermaid svg")).toBeVisible();
+      expect(await reader.locator("img").evaluateAll((images) => images.length === 3 && images.every((image) => image.complete && image.naturalWidth > 0))).toBe(true);
+    } finally { await offline.close(); }
+  } finally {
+    releaseOpened();
+  }
 });
 
 test("print and Save as PDF prepare the full document and restore the reader after closing", async ({ page, desk }, testInfo) => {
@@ -174,6 +190,7 @@ test("finishes an HTML download when a live refresh arrives during preparation",
   let mediaRequested;
   const requested = new Promise((resolve) => { mediaRequested = resolve; });
   await page.route("**/media/**", async (route) => {
+    if (route.request().resourceType() !== "fetch") return route.continue();
     mediaRequested();
     await mediaGate;
     await route.continue();
@@ -201,12 +218,7 @@ test("finishes an HTML download when a live refresh arrives during preparation",
 test("reports a missing picture without downloading or printing an incomplete document", async ({ page, desk }) => {
   // Reader controls become available before /opened finishes. Hold that request
   // so the initial live refresh arrives after the export has reported its error.
-  let releaseOpened;
-  const openedGate = new Promise((resolve) => { releaseOpened = resolve; });
-  await page.route("**/api/v1/documents/*/opened", async (route) => {
-    await openedGate;
-    await route.continue();
-  });
+  const releaseOpened = await holdOpenedRequest(page);
   try {
     await openDocument(page, desk);
     await rm(desk.picture);
@@ -253,6 +265,7 @@ test("keeps an export error after a live refresh deferred during preparation", a
   let mediaRequested;
   const requested = new Promise((resolve) => { mediaRequested = resolve; });
   await page.route("**/media/**", async (route) => {
+    if (route.request().resourceType() !== "fetch") return route.continue();
     mediaRequested();
     await mediaGate;
     await route.continue();
@@ -313,26 +326,33 @@ test("restores the reader when the browser refuses to print", async ({ page, des
 });
 
 test("does not download an export after the reader navigates away during preparation", async ({ page, desk }) => {
-  await openDocument(page, desk);
+  const releaseOpened = await holdOpenedRequest(page);
   let allowMedia;
   const mediaGate = new Promise((resolve) => { allowMedia = resolve; });
   let mediaRequested;
   const requested = new Promise((resolve) => { mediaRequested = resolve; });
-  await page.route("**/media/**", async (route) => {
-    mediaRequested();
-    await mediaGate;
-    await route.continue();
-  });
-  let downloads = 0;
-  page.on("download", () => downloads++);
-  await page.getByRole("button", { name: "download HTML" }).click();
-  await requested;
-  await expect(page.locator(".document-export")).toHaveCount(1);
-  await page.getByRole("button", { name: "← queue", exact: true }).click();
-  allowMedia();
-  await expect(page.locator(".document-export")).toHaveCount(0);
-  await expect(page.locator("#queue-panel")).toBeVisible();
-  expect(downloads).toBe(0);
+  try {
+    await openDocument(page, desk);
+    await page.route("**/media/**", async (route) => {
+      if (route.request().resourceType() !== "fetch") return route.continue();
+      mediaRequested();
+      await mediaGate;
+      await route.continue();
+    });
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    await page.getByRole("button", { name: "download HTML" }).click();
+    await requested;
+    await expect(page.locator(".document-export")).toHaveCount(1);
+    await page.getByRole("button", { name: "← queue", exact: true }).click();
+    allowMedia();
+    await expect(page.locator(".document-export")).toHaveCount(0);
+    await expect(page.locator("#queue-panel")).toBeVisible();
+    expect(downloads).toBe(0);
+  } finally {
+    allowMedia();
+    releaseOpened();
+  }
 });
 
 test("embeds SVG image elements and rejects remote pictures without leaving a partial export", async ({ page, desk }) => {

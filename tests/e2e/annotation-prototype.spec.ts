@@ -105,7 +105,10 @@ for (const width of [1280, 390]) test(`annotation prototype coexists with commen
     await page.locator("#feedback-send").click();
     await expect(page.locator("#feedback-history")).toContainText("Clarify the selected excerpt.");
     const image = page.locator("#reader-content img");
-    await image.scrollIntoViewIfNeeded();
+    // Saving feedback can replace the reader while its live refresh finishes.
+    await expect(async () => {
+      await image.scrollIntoViewIfNeeded();
+    }).toPass({ timeout: 5000 });
     await chooseTool("Circle");
     await chooseColor("Blue");
     await image.scrollIntoViewIfNeeded();
@@ -297,15 +300,24 @@ test("offline comment markers group saved comments and drafts without any ink", 
   try {
     await page.goto(`${server.url}/d/${doc.id}?token=${server.token}`);
     await page.goto(`${server.url}/d/${doc.id}?annotation-prototype=1`);
+    await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
     const messages = ["Saved comment for the exported reader.", "<img src=x onerror=alert(1)> Draft second comment."];
     for (const [index, message] of messages.entries()) {
       const excerpt = page.locator("#reader-content [data-mdmaid-source-ref]").filter({ hasText: "An excerpt with two comments." });
-      await excerpt.evaluate((span) => {
-        const range = document.createRange(); range.selectNodeContents(span);
-        getSelection()!.removeAllRanges(); getSelection()!.addRange(range);
-        span.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-      });
-      await page.locator("#document-feedback-add-selection").click();
+      const composer = page.locator("#review-feedback-composer");
+      await expect(composer).toBeHidden();
+      // An initial/opened or saved-feedback refresh can clear the selection.
+      await expect(async () => {
+        if (await composer.isVisible()) return;
+        await excerpt.evaluate((span) => {
+          const range = document.createRange(); range.selectNodeContents(span);
+          getSelection()!.removeAllRanges(); getSelection()!.addRange(range);
+          span.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        });
+        await page.locator("#document-feedback-add-selection").click({ timeout: 1000 });
+        await expect(composer).toBeVisible({ timeout: 1000 });
+      }).toPass({ timeout: 5000 });
+      await expect(page.locator("#review-feedback-anchor")).toContainText("An excerpt with two comments.");
       await page.locator("#review-feedback-message").fill(message);
       await page.locator("#review-feedback-save").click();
       if (index === 0) {
