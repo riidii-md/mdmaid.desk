@@ -21,11 +21,15 @@ for (const width of [1280, 390]) test(`annotation prototype coexists with commen
   const server = await startDeskServer({ catalog });
   try {
     await page.goto(`${server.url}/d/${doc.id}?token=${server.token}`);
+    await expect(page.locator("#live-status")).toHaveText(/connected/);
+    await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
     await expect(page.locator("#reader-content img")).toBeVisible();
     await expect(page.getByRole("region", { name: "Annotation prototype" })).toHaveCount(0);
     const paper = page.locator("#reader-content");
     const readingLayout = (await paper.boundingBox())!;
     await page.goto(`${server.url}/d/${doc.id}?annotation-prototype=1`);
+    await expect(page.locator("#live-status")).toHaveText(/connected/);
+    await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
     const launcher = page.getByRole("button", { name: "Annotations", exact: true });
     const toolbar = page.getByRole("dialog", { name: "Annotations", exact: true });
     const openTools = async () => { if (!await toolbar.isVisible()) await launcher.click(); };
@@ -65,6 +69,8 @@ for (const width of [1280, 390]) test(`annotation prototype coexists with commen
     await expect(page.locator(".annotation-ink polyline")).toHaveCount(1);
     expect(await page.evaluate(() => scrollY)).toBe(beforeStroke);
     await page.reload();
+    await expect(page.locator("#live-status")).toHaveText(/connected/);
+    await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
     await expect(page.locator(".annotation-ink polyline")).toHaveCount(1);
     await expect(toolbar).toBeHidden();
     const dock = (await launcher.boundingBox())!;
@@ -102,13 +108,16 @@ for (const width of [1280, 390]) test(`annotation prototype coexists with commen
     await page.locator("#review-feedback-message").fill("Clarify the selected excerpt.");
     await page.locator("#review-feedback-save").click();
     await expect(page.locator("#review-feedback-list")).toContainText("Clarify the selected excerpt.");
-    await page.locator("#feedback-send").click();
-    await expect(page.locator("#feedback-history")).toContainText("Clarify the selected excerpt.");
     const image = page.locator("#reader-content img");
-    // Saving feedback can replace the reader while its live refresh finishes.
-    await expect(async () => {
-      await image.scrollIntoViewIfNeeded();
-    }).toPass({ timeout: 5000 });
+    const previousImage = await image.elementHandle();
+    if (!previousImage) throw new Error("The reader image is missing before feedback submission.");
+    await page.locator("#feedback-send").click();
+    // Observe the replacement itself; history can arrive before the live render.
+    await expect.poll(() => previousImage.evaluate((node) => node.isConnected)).toBe(false);
+    await previousImage.dispose();
+    await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
+    await expect(page.locator("#feedback-history")).toContainText("Clarify the selected excerpt.");
+    await image.scrollIntoViewIfNeeded();
     await chooseTool("Circle");
     await chooseColor("Blue");
     await image.scrollIntoViewIfNeeded();
@@ -141,6 +150,8 @@ for (const width of [1280, 390]) test(`annotation prototype coexists with commen
     await expect(page.locator(".annotation-ink ellipse")).toHaveCount(1);
     await page.keyboard.press("Escape");
     await page.reload();
+    await expect(page.locator("#live-status")).toHaveText(/connected/);
+    await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
     await expect(page.locator(".annotation-ink ellipse")).toHaveCount(1);
     await expect(page.locator(".annotation-ink ellipse")).toHaveAttribute("stroke", "#3575d3");
     await expect(page.locator("#feedback-history")).toContainText("Clarify the selected excerpt.");
@@ -204,6 +215,10 @@ for (const width of [1280, 390]) test(`annotation prototype coexists with commen
     await page.mouse.up();
     await expect(page.locator(".annotation-ink")).toHaveCount(3);
     await page.keyboard.press("Escape");
+    // Annotation painting and resize notifications settle on animation frames.
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
     const liveInk = await page.locator(".annotation-ink").evaluateAll((items) => {
       const paper = document.querySelector("#reader-content")!.getBoundingClientRect();
       return items.map((svg) => {
@@ -225,6 +240,7 @@ for (const width of [1280, 390]) test(`annotation prototype coexists with commen
     try {
       const view = await offline.newPage();
       await view.goto(pathToFileURL(exported).href);
+      await view.evaluate(() => document.fonts.ready);
       await expect(view.locator("mark.annotation-export-highlight")).not.toHaveCount(0);
       await expect(view.locator(".annotation-export-ink ellipse")).toHaveCount(1);
       await expect(view.locator(".annotation-export-ink ellipse")).toHaveAttribute("stroke", "#3575d3");
@@ -240,7 +256,8 @@ for (const width of [1280, 390]) test(`annotation prototype coexists with commen
       expect(exportedInk.map(({ id }) => id)).toEqual(liveInk.map(({ id }) => id));
       for (let index = 0; index < liveInk.length; index++) {
         for (const key of ["x", "y", "width", "height"] as const) {
-          expect(Math.abs(exportedInk[index]![key] - liveInk[index]![key])).toBeLessThan(2);
+          expect(Math.abs(exportedInk[index]![key] - liveInk[index]![key]),
+            JSON.stringify({ index, key, liveInk, exportedInk })).toBeLessThan(2);
         }
       }
       const comment = view.getByRole("dialog", { name: "Comments on selected text" });
@@ -275,6 +292,8 @@ for (const width of [1280, 390]) test(`annotation prototype coexists with commen
     await openTools();
     await page.locator(".annotation-item").filter({ hasText: "circle · revision" }).getByRole("button", { name: "Delete" }).click();
     await page.reload();
+    await expect(page.locator("#live-status")).toHaveText(/connected/);
+    await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
     await expect(page.locator(".annotation-ink ellipse")).toHaveCount(0);
     await writeFile(source, `# Changed revision\n\nReplacement content.\n\n![Workflow](flow.svg)\n`);
     await expect(page.locator("#reader-content")).toContainText("Replacement content.");
