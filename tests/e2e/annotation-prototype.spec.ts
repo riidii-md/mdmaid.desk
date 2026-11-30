@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import { Catalog } from "../../dist/catalog.js";
 import { startDeskServer } from "../../dist/server.js";
 
-for (const width of [1280, 390]) test(`annotation prototype coexists with comments and follows image reflow (${width})`, async ({ page, context, browser }, testInfo) => {
+for (const width of [1280, 390]) test(`default annotations coexist with comments and follow image reflow (${width})`, async ({ page, context, browser }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   const root = await mkdtemp(join(tmpdir(), "desk-annotation-"));
   const workspace = join(root, "workspace");
@@ -20,16 +20,14 @@ for (const width of [1280, 390]) test(`annotation prototype coexists with commen
   const doc = await catalog.registerDocument({ workspaceId: "demo", path: source, kind: "brief", title: "Annotation study", attention: "none" });
   const server = await startDeskServer({ catalog });
   try {
-    await page.goto(`${server.url}/d/${doc.id}?token=${server.token}`);
+    await page.goto(`${server.url}/d/${doc.id}?view=docs&token=${server.token}`);
     await expect(page.locator("#live-status")).toHaveText(/connected/);
     await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
     await expect(page.locator("#reader-content img")).toBeVisible();
-    await expect(page.getByRole("region", { name: "Annotation prototype" })).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.get("view")).toBe("docs");
+    expect(new URL(page.url()).searchParams.has("annotation-prototype")).toBe(false);
     const paper = page.locator("#reader-content");
     const readingLayout = (await paper.boundingBox())!;
-    await page.goto(`${server.url}/d/${doc.id}?annotation-prototype=1`);
-    await expect(page.locator("#live-status")).toHaveText(/connected/);
-    await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
     const launcher = page.getByRole("button", { name: "Annotations", exact: true });
     const toolbar = page.getByRole("dialog", { name: "Annotations", exact: true });
     const openTools = async () => { if (!await toolbar.isVisible()) await launcher.click(); };
@@ -47,12 +45,11 @@ for (const width of [1280, 390]) test(`annotation prototype coexists with commen
     };
     await expect(launcher).toBeVisible();
     await expect(launcher).toHaveAttribute("aria-expanded", "false");
+    await expect(launcher).toHaveAttribute("data-tool", "read");
     await expect(toolbar).toBeHidden();
-    const compactLayout = (await paper.boundingBox())!;
-    expect(Math.abs(compactLayout.y - readingLayout.y)).toBeLessThan(1);
     await openTools();
     await expect(toolbar).toBeVisible();
-    expect((await paper.boundingBox())!.y).toBe(compactLayout.y);
+    expect((await paper.boundingBox())!.y).toBe(readingLayout.y);
     await page.keyboard.press("Escape");
     await expect(toolbar).toBeHidden();
     await expect(launcher).toBeFocused();
@@ -318,7 +315,7 @@ test("offline comment markers group saved comments and drafts without any ink", 
   const server = await startDeskServer({ catalog });
   try {
     await page.goto(`${server.url}/d/${doc.id}?token=${server.token}`);
-    await page.goto(`${server.url}/d/${doc.id}?annotation-prototype=1`);
+    await page.goto(`${server.url}/d/${doc.id}?view=docs`);
     await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
     const messages = ["Saved comment for the exported reader.", "<img src=x onerror=alert(1)> Draft second comment."];
     for (const [index, message] of messages.entries()) {

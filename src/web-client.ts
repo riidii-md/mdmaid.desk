@@ -1920,9 +1920,8 @@ async function boot(): Promise<void> {
   let loadSequence = 0;
   let catalogRefresh = Promise.resolve();
   let readerReady = false;
-  const annotationPrototypeEnabled = new URLSearchParams(location.search).get("annotation-prototype") === "1";
   const annotations = mountAnnotationPrototype({
-    enabled: annotationPrototypeEnabled,
+    enabled: true,
     root: readerContent,
     selection: () => {
       captureMarkdownSelection();
@@ -2021,7 +2020,6 @@ async function boot(): Promise<void> {
     const id = url.pathname.match(/^\/d\/(doc-[a-f0-9]{20})$/)?.[1];
     const preview = previewFor(id);
     if (preview) url.searchParams.set("preview", preview);
-    if (annotationPrototypeEnabled && !/\/(?:media|source)\//.test(url.pathname)) url.searchParams.set("annotation-prototype", "1");
     return url.pathname + url.search + url.hash;
   }
 

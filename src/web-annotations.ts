@@ -264,7 +264,7 @@ export function mountAnnotationPrototype(options: {
   close.setAttribute("aria-label", "Close annotation tools"); close.addEventListener("click", () => setPanelOpen(false));
   header.append(heading, close);
   const notice = document.createElement("p"); notice.className = "annotation-notice";
-  notice.textContent = "Prototype · visual marks saved in this browser · comments use document feedback";
+  notice.textContent = "Highlights and drawings are saved in this browser. Comments use document feedback.";
   const controls = document.createElement("div"); controls.className = "annotation-controls";
   const palette = document.createElement("div"); palette.className = "annotation-colors";
   palette.setAttribute("role", "group"); palette.setAttribute("aria-label", "Annotation color");
