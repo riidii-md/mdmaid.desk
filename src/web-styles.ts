@@ -17,7 +17,7 @@ export const WEB_STYLES = `
 .annotation-colors .annotation-color[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 2px; }
 .annotation-colors .annotation-color:focus-visible { outline: 3px solid var(--reading); outline-offset: 3px; }
 .annotation-document { position: relative; }
-.annotation-document > .annotation-layer { position: absolute; top: 0; left: 0; max-width: none; height: auto; pointer-events: none; overflow: visible; z-index: 1; }
+.annotation-document > .annotation-layer { position: absolute; inset: 0; width: 100%; max-width: 100%; height: 100%; pointer-events: none; overflow: hidden; z-index: 1; }
 .annotation-document.annotation-drawing { touch-action: none; user-select: none; cursor: crosshair; }
 .annotation-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding: 8px 0; font-size: 12px; }
 .annotation-item span { flex: 1 1 70%; overflow-wrap: anywhere; max-height: 70px; overflow: auto; }

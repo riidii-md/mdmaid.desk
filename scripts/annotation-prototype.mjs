@@ -36,7 +36,7 @@ await catalog.addWorkspace({ id: "annotation-lab", name: "Annotation lab", root:
 const document = await catalog.registerDocument({ workspaceId: "annotation-lab", kind: "brief", title: "Annotation study", path: source, attention: "none" });
 const token = await readOrCreateAuthToken(resolve(directory, "catalog.sqlite3"));
 const server = await startDeskServer({ catalog, port: Number(process.env.MDMAID_ANNOTATION_PORT ?? 4381), token });
-const route = `/d/${document.id}?annotation-prototype=1`;
+const route = `/d/${document.id}`;
 console.log(`Annotation prototype: ${server.url}${route}`);
 console.log(`Sample source: ${source}`);
 console.log("Use the private auth-token file once to establish the browser session. Ctrl-C stops this isolated server.");

@@ -108,7 +108,7 @@ test("keeps every patch when blank-space handwriting preserves the narrative lay
   const releaseOpened = await holdOpenedRequest(page);
   try {
     await openDocument(page, desk, { waitForLive: false });
-    await page.goto(`${desk.server.url}/d/${desk.document.id}?annotation-prototype=1`);
+    await page.goto(`${desk.server.url}/d/${desk.document.id}`);
     await page.locator("#change-view-document").click();
     const paper = page.locator("#reader-content");
     await expect(paper.locator(".mermaid svg")).toBeVisible();

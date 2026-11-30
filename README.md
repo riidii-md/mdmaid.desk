@@ -303,6 +303,13 @@ Use `space matchers set`, `space rename`, and `space delete` to manage the
 definition. Space-aware commands refuse a healthy older daemon and ask for a
 restart after upgrade instead of bypassing it with direct catalog access.
 
+Every document opens in Read mode with an **Annotate** button at the bottom right.
+Open it to highlight text or draw on text, images, diagrams, and blank space;
+choose a color, undo, or delete marks from the same panel. Highlights and drawings
+are saved in this browser. Comments use the existing document feedback controls.
+Enable **Include annotations in exports** to share marks and comments in HTML or
+print/PDF exports.
+
 Run the browser workspace as a foreground local service:
 
 ```bash
