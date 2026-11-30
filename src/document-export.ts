@@ -2,7 +2,7 @@ const MAX_EXPORT_BYTES = 32 * 1024 * 1024;
 const IMAGE_DATA = /^data:image\/(?:png|jpeg|gif|webp|svg\+xml);base64,[a-z0-9+/=\s]+$/i;
 
 export interface ExportDocument {
-  document: { id: string; title: string };
+  document: { id: string; title: string; revision?: number };
   // HTML sanitized by the authenticated export endpoint.
   content: string;
 }
@@ -12,6 +12,11 @@ export interface PreparedDocumentExport {
   html: string;
   root: HTMLElement;
   dispose(): void;
+}
+
+export interface DocumentExportDecorator {
+  (content: HTMLElement): void;
+  prepare?(content: HTMLElement): void | Promise<void>;
 }
 
 export function documentExportFilename(title: string): string {
@@ -70,6 +75,7 @@ export function selfContainedDocumentHtml(input: {
 export async function prepareDocumentExport(
   rendered: ExportDocument,
   theme: "light" | "dark",
+  annotate?: DocumentExportDecorator,
 ): Promise<PreparedDocumentExport> {
   const root = document.createElement("article");
   root.className = "document-export";
@@ -87,6 +93,9 @@ export async function prepareDocumentExport(
   document.body.append(root);
   try {
     await withTimeout(document.fonts.ready, "The document font is not ready. Reload and try again.");
+    if (annotate?.prepare) {
+      await withTimeout(Promise.resolve(annotate.prepare(content)), "The annotated reader view could not be prepared. Reload and try again.");
+    }
     const diagrams = Array.from(content.querySelectorAll(".mermaid"));
     if (diagrams.length > 0) {
       if (!window.mermaid) throw new Error("Diagrams are not ready. Reload and try again.");
@@ -105,6 +114,7 @@ export async function prepareDocumentExport(
     const embedded = new Map<string, string>();
     for (const image of images) {
       const source = image.getAttribute("src") ?? image.getAttribute("href") ?? image.getAttribute("xlink:href") ?? "";
+      if (annotate && image instanceof HTMLImageElement) image.dataset.annotationSource = source;
       if (!isExportImageSource(source, rendered.document.id)) {
         throw new Error("Cannot export this picture. Use a workspace-local PNG, JPEG, GIF, WebP or SVG, or a base64 image.");
       }
@@ -137,6 +147,7 @@ export async function prepareDocumentExport(
     ]);
     const embeddedFont = await blobData(new Blob([font], { type: "font/woff2" }));
     const offlineStyles = styles.replace('url("/assets/departure-mono.woff2")', `url("${embeddedFont}")`);
+    annotate?.(content);
     const snapshot = root.cloneNode(true) as HTMLElement;
     snapshot.removeAttribute("aria-hidden");
     snapshot.removeAttribute("inert");

@@ -1,4 +1,41 @@
 export const WEB_STYLES = `
+.annotation-dock { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 30; width: min(360px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: flex-end; gap: 10px; pointer-events: none; }
+.annotation-prototype { width: 100%; max-height: min(560px, calc(100dvh - 104px - env(safe-area-inset-bottom))); overflow-y: auto; overscroll-behavior: contain; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow); pointer-events: auto; }
+.annotation-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.annotation-launcher { min-height: 48px; padding: 10px 18px; border: 1px solid var(--ink); border-radius: 999px; background: var(--ink); color: var(--surface); font: inherit; box-shadow: 2px 3px 0 #16161240; cursor: pointer; pointer-events: auto; }
+.annotation-launcher:not([data-tool="read"]) { background: var(--accent); color: var(--ink); }
+.annotation-launcher:not([data-tool="read"])::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; border: 1px solid currentColor; border-radius: 50%; background: var(--annotation-color); }
+.annotation-launcher:focus-visible { outline: 3px solid var(--reading); outline-offset: 3px; }
+.annotation-notice, .annotation-prototype [role="status"] { font-size: 12px; margin: 6px 0; }
+.annotation-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.annotation-controls [aria-pressed="true"] { background: var(--accent); color: var(--surface); }
+.annotation-controls label { font-size: 12px; }
+.annotation-colors { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex-basis: 100%; padding: 6px 0; }
+.annotation-colors > span { font-size: 12px; margin-right: 2px; }
+.annotation-colors .annotation-color { width: 36px; height: 36px; padding: 0; border: 2px solid var(--surface); border-radius: 50%; background: var(--annotation-color); color: #fff; box-shadow: 0 0 0 1px var(--line); font: inherit; font-weight: bold; cursor: pointer; }
+.annotation-colors .annotation-color[data-color="yellow"] { color: #252521; }
+.annotation-colors .annotation-color[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 2px; }
+.annotation-colors .annotation-color:focus-visible { outline: 3px solid var(--reading); outline-offset: 3px; }
+.annotation-document { position: relative; }
+.annotation-document > .annotation-layer { position: absolute; top: 0; left: 0; max-width: none; height: auto; pointer-events: none; overflow: visible; z-index: 1; }
+.annotation-document.annotation-drawing { touch-action: none; user-select: none; cursor: crosshair; }
+.annotation-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding: 8px 0; font-size: 12px; }
+.annotation-item span { flex: 1 1 70%; overflow-wrap: anywhere; max-height: 70px; overflow: auto; }
+.annotation-item small { flex-basis: 100%; }
+.annotation-export-target { display: inline-block; position: relative; max-width: 100%; break-inside: avoid; }
+.annotation-export-target > .annotation-export-ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.annotation-export-highlight { background: #f2ce4370; color: inherit; }
+.annotation-export-viewport { width: 100%; overflow: auto; }
+.annotation-export-canvas { flex: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.annotation-export-canvas > .annotation-export-layer { position: absolute; top: 0; left: 0; max-width: none; height: auto; overflow: visible; pointer-events: none; z-index: 1; }
+.annotation-export-notice { font-size: 12px; color: var(--muted); }
+.annotation-export-comment { position: fixed; inset: 0; margin: auto; width: min(380px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 16px; border: 2px solid var(--reading); background: var(--surface); color: var(--ink); box-shadow: var(--shadow); font-size: 14px; line-height: 1.5; }
+.annotation-export-comment p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.annotation-export-comment blockquote { margin: 12px 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted); overflow-wrap: anywhere; }
+.annotation-export-comment::backdrop { background: #16161225; }
+@media print { .annotation-export-comment { display: none !important; } }
+@media print { .annotation-export-viewport { overflow: visible; } }
+@media print { .annotation-dock, .annotation-layer { display: none !important; } }
 @font-face {
   font-family: "Departure Mono";
   src: url("/assets/departure-mono.woff2") format("woff2");

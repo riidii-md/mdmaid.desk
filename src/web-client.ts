@@ -1,5 +1,7 @@
 /* mdmaid.desk web client */
 
+import { mountAnnotationPrototype } from "./web-annotations.js";
+
 import {
   downloadDocumentHtml,
   prepareDocumentExport,
@@ -1918,6 +1920,31 @@ async function boot(): Promise<void> {
   let loadSequence = 0;
   let catalogRefresh = Promise.resolve();
   let readerReady = false;
+  const annotationPrototypeEnabled = new URLSearchParams(location.search).get("annotation-prototype") === "1";
+  const annotations = mountAnnotationPrototype({
+    enabled: annotationPrototypeEnabled,
+    root: readerContent,
+    selection: () => {
+      captureMarkdownSelection();
+      return selectedMarkdownWitness && window.getSelection()?.toString()
+        ? { anchor: selectedMarkdownWitness, exact: window.getSelection()!.toString() }
+        : undefined;
+    },
+    comment: (anchor, exact) => openFeedbackComposer(anchor, undefined, undefined, false, exact),
+    feedback: () => ({
+      history: feedbackHistory,
+      drafts: feedbackComments,
+      highlights: [
+        ...feedbackHistory.filter((s) => s.documentRevision === renderedRevision).flatMap((s) => s.comments.flatMap((c) => {
+          const anchor = c.anchor.kind === "markdown-v1" && renderedSourceMap
+            ? markdownFeedbackWitness(renderedSourceMap, c.anchor) : undefined;
+          return anchor ? [{ id: c.id, message: c.message, anchor, exact: markdownFeedbackRange(anchor)?.toString() ?? "", draft: false }] : [];
+        })),
+        ...feedbackComments.flatMap((c) => c.anchor.kind === "markdown-selection-v1"
+          ? [{ id: c.id, message: c.message, anchor: c.anchor, exact: markdownFeedbackRange(c.anchor)?.toString() ?? "", draft: true }] : []),
+      ],
+    }),
+  });
   let exportBusy = false;
   let refreshAfterExport = false;
 
@@ -1943,6 +1970,7 @@ async function boot(): Promise<void> {
       prepared = await prepareDocumentExport(
         rendered,
         document.documentElement.dataset.theme === "dark" ? "dark" : "light",
+        annotations.exportDecorator(rendered.document.revision),
       );
       if (!isCurrent()) return;
       if (format === "html") {
@@ -1993,6 +2021,7 @@ async function boot(): Promise<void> {
     const id = url.pathname.match(/^\/d\/(doc-[a-f0-9]{20})$/)?.[1];
     const preview = previewFor(id);
     if (preview) url.searchParams.set("preview", preview);
+    if (annotationPrototypeEnabled && !/\/(?:media|source)\//.test(url.pathname)) url.searchParams.set("annotation-prototype", "1");
     return url.pathname + url.search + url.hash;
   }
 
@@ -2918,6 +2947,7 @@ async function boot(): Promise<void> {
       message,
     };
     const existingIndex = feedbackComments.findIndex(({ id }) => id === item.id);
+    annotations.linkComment(item.id, item.anchor);
     feedbackComments = existingIndex < 0
       ? [...feedbackComments, item]
       : feedbackComments.map((candidate, index) => index === existingIndex ? item : candidate);
@@ -3003,6 +3033,7 @@ async function boot(): Promise<void> {
   }
 
   function renderMarkdownFeedback(): void {
+    annotations.refresh();
     if (!renderedSourceMap || !renderedSourceWitness || readerContent.hidden || reader.hidden) {
       closeMarkdownFeedbackPopup();
       readerContent.querySelectorAll(".document-feedback-marker").forEach((marker) => marker.remove());
@@ -3870,6 +3901,7 @@ async function boot(): Promise<void> {
           ?.scrollIntoView({ block: "start" });
       }
       renderedRevision = rendered.document.revision;
+      annotations.setDocument({ id, revision: rendered.document.revision, witness: rendered.sourceWitness });
       readerReady = true;
       updateExportAvailability();
       void loadFeedbackHistory(id);

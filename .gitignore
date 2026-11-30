@@ -7,3 +7,4 @@ test-results/
 *.log
 .env
 .playwright-mcp/
+.agent-runs/annotation-prototype-live/
