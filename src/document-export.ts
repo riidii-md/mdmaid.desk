@@ -1,3 +1,5 @@
+import { renderExcalidrawDiagrams } from "./excalidraw-client.js";
+
 const MAX_EXPORT_BYTES = 32 * 1024 * 1024;
 const IMAGE_DATA = /^data:image\/(?:png|jpeg|gif|webp|svg\+xml);base64,[a-z0-9+/=\s]+$/i;
 
@@ -96,6 +98,8 @@ export async function prepareDocumentExport(
     if (annotate?.prepare) {
       await withTimeout(Promise.resolve(annotate.prepare(content)), "The annotated reader view could not be prepared. Reload and try again.");
     }
+    for (const details of Array.from(content.querySelectorAll("details"))) details.open = true;
+    await withTimeout(renderExcalidrawDiagrams(content, rendered.document.id, true), "An Excalidraw diagram could not be rendered for export.");
     const diagrams = Array.from(content.querySelectorAll(".mermaid"));
     if (diagrams.length > 0) {
       if (!window.mermaid) throw new Error("Diagrams are not ready. Reload and try again.");

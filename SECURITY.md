@@ -35,6 +35,11 @@ Both the filesystem boundary and browser boundary are security-sensitive.
   HSTS;
 - forwarding headers are not part of the trust boundary;
 - rendered HTML is sanitized and served with a restrictive CSP.
+- embedded HTML uses an allowlist of semantic tags, attributes, and inline CSS;
+  local HTML links and images repeat the same workspace path checks as Markdown;
+- Excalidraw scene JSON is bounded and validated before rendering, uses embedded
+  raster images only, and its generated SVG is sanitized before insertion;
+  diagram fonts and runtime assets never require a third-party service.
 - exported HTML embeds validated local pictures, rendered diagrams, styles, and
   its font; its own CSP disables scripts and network subresources;
 - exports use authenticated media reads with the same path authorization and

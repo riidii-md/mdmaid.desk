@@ -29,6 +29,7 @@ import {
   resolveMarkdownSelection,
   type MarkdownSelectionWitnessV1,
 } from "mdmaid";
+import { parseExcalidrawScene } from "./excalidraw-scene.js";
 import {
   isAttention,
   isDocumentKind,
@@ -270,7 +271,7 @@ export interface DocumentSource {
 
 export interface DocumentMedia {
   content: Buffer;
-  contentType: "image/svg+xml" | "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  contentType: "image/svg+xml" | "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "application/vnd.excalidraw+json";
   document: Document;
   name: string;
 }
@@ -3227,6 +3228,11 @@ async function inspectLinkedSource(
 
 function documentMediaType(path: string, content: Buffer): DocumentMedia["contentType"] {
   const extension = extname(path).toLowerCase();
+  if (extension === ".excalidraw") {
+    try { parseExcalidrawScene(new TextDecoder("utf-8", { fatal: true }).decode(content)); }
+    catch { throw new LinkedSourceUnavailableError("linked document media must contain a supported Excalidraw scene"); }
+    return "application/vnd.excalidraw+json";
+  }
   if (extension === ".svg") {
     assertSvgDocument(content);
     return "image/svg+xml";

@@ -9,6 +9,7 @@ import {
 } from "node:path";
 
 import { fromMarkdown } from "mdast-util-from-markdown";
+import sanitizeHtml from "sanitize-html";
 
 import type { DocumentSourceLink } from "./domain.js";
 
@@ -104,6 +105,23 @@ function collectLinkHrefs(content: Buffer): string[] {
   const visit = (node: unknown): void => {
     if (!isRecord(node)) {
       return;
+    }
+    if (node.type === "html" && typeof node.value === "string") {
+      // Parse only actual HTML nodes, never HTML shown inside a code example.
+      // The sanitizer's parser decodes entities just as the browser does.
+      sanitizeHtml(node.value, {
+        allowedTags: ["a", "img"],
+        transformTags: {
+          a: (tagName, attribs) => {
+            if (attribs.href) hrefs.add(attribs.href);
+            return { tagName, attribs };
+          },
+          img: (tagName, attribs) => {
+            if (attribs.src) hrefs.add(attribs.src);
+            return { tagName, attribs };
+          },
+        },
+      });
     }
     if (node.type === "link" && typeof node.url === "string") {
       hrefs.add(node.url);

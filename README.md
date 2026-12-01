@@ -27,6 +27,8 @@ The repository contains the first usable shared-service vertical slice:
 - registered workspace-local SVG images rewritten to authenticated,
   same-origin media routes with isolated content security policy;
 - sanitized `mdmaid` HTML and terminal rendering;
+- safe embedded HTML and inline Excalidraw scenes in the web reader and exports
+  ([syntax, limits, and TUI investigation](docs/EMBEDDED_CONTENT.md));
 - responsive browser queue, project/status filters, search, reader, and actions;
 - terminal-native queue, filters, search, reader, and lifecycle actions;
 - Server-Sent Event refreshes for both clients;
