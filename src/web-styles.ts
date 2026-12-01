@@ -869,6 +869,12 @@ button.diff-line-number.selected-range {
 .reader-content.source-missing strong { color: var(--accent); font-size: 20px; }
 .action:disabled { cursor: not-allowed; opacity: .4; }
 .mermaid { overflow-x: auto; padding: 20px 0; text-align: center; }
+.excalidraw { margin: 20px 0; overflow-x: auto; text-align: center; }
+.excalidraw svg { vertical-align: middle; }
+.excalidraw-error { color: var(--accent); }
+.reader-content details { margin: 1em 0; }
+.reader-content summary { cursor: pointer; font-weight: bold; }
+.reader-content mark { background: #fff3bf; color: #222; }
 
 .export-status { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .export-status:empty { display: none; }

@@ -1,6 +1,7 @@
 /* mdmaid.desk web client */
 
 import { mountAnnotationPrototype } from "./web-annotations.js";
+import { renderExcalidrawDiagrams } from "./excalidraw-client.js";
 
 import {
   downloadDocumentHtml,
@@ -3861,6 +3862,8 @@ async function boot(): Promise<void> {
       if (options.pushHistory) {
         pushDocumentHistory(id, rendered.document.route);
       }
+      await renderExcalidrawDiagrams(readerContent, rendered.document.id);
+      if (sequence !== renderSequence || state.selectedId !== id) return;
       const mermaid = window.mermaid;
       if (mermaid) {
         mermaid.initialize({

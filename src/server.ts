@@ -91,6 +91,7 @@ export interface DeskServerDependencies {
   readWebClient?: (() => Promise<Buffer>) | undefined;
   readDocumentExport?: (() => Promise<Buffer>) | undefined;
   readWebAnnotations?: (() => Promise<Buffer>) | undefined;
+  readDiagramAsset?: ((name: string) => Promise<Buffer>) | undefined;
   startLiveSources?: (
     catalog: Catalog,
     options: LiveSourceCoordinatorOptions,
@@ -180,11 +181,14 @@ export async function startDeskServer(
     throw new Error("server token must contain at least 8 characters");
   }
   const sessionCookie = browserSessionCookieName(token);
-  const [webClient, documentExport, webAnnotations] = await Promise.all([
+  const [webClient, documentExport, webAnnotations, diagramAssetEntries] = await Promise.all([
     (dependencies.readWebClient ?? (() => readFile(WEB_CLIENT_PATH)))(),
     (dependencies.readDocumentExport ?? (() => readFile(DOCUMENT_EXPORT_PATH)))(),
     (dependencies.readWebAnnotations ?? (() => readFile(WEB_ANNOTATIONS_PATH)))(),
+    Promise.all(["excalidraw-client.js", "excalidraw-scene.js", "excalidraw-runtime.js"].map(async (name) =>
+      ["/assets/" + name, await (dependencies.readDiagramAsset ?? ((asset) => readFile(new URL(asset, import.meta.url))))(name)] as const)),
   ]);
+  const diagramAssets = new Map(diagramAssetEntries);
 
   const events = new EventHub();
   const previews = new PreviewSessions(
@@ -208,6 +212,7 @@ export async function startDeskServer(
       webClient,
       documentExport,
       webAnnotations,
+      diagramAssets,
       liveSources,
       previews,
     ).catch((error: unknown) => {
@@ -280,6 +285,7 @@ async function handleRequest(
   webClient: Buffer,
   documentExport: Buffer,
   webAnnotations: Buffer,
+  diagramAssets: ReadonlyMap<string, Buffer>,
   liveSources: LiveSourceCoordinator | undefined,
   previews: PreviewSessions,
 ): Promise<void> {
@@ -424,7 +430,7 @@ async function handleRequest(
   }
 
   if (request.method === "GET" && url.pathname.startsWith("/assets/")) {
-    await serveAsset(response, url.pathname, webClient, documentExport, webAnnotations);
+    await serveAsset(response, url.pathname, webClient, documentExport, webAnnotations, diagramAssets);
     return;
   }
 
@@ -1463,11 +1469,14 @@ function sanitizeRenderedHtml(
       ...sanitizeHtml.defaults.allowedTags,
       "div",
       "img",
+      "details", "summary", "figure", "figcaption", "mark", "kbd",
     ],
+    nonTextTags: ["script", "style", "textarea", "option", "noscript", "template", "iframe", "object"],
     allowedAttributes: {
+      "*": ["style", "title", "lang", "dir"],
       a: ["href", "id", "tabindex", "aria-hidden", "title"],
       code: ["class"],
-      div: ["class"],
+      div: ["class", "data-excalidraw-src", "aria-label"],
       h1: ["id"],
       h2: ["id"],
       h3: ["id"],
@@ -1476,10 +1485,35 @@ function sanitizeRenderedHtml(
       h6: ["id"],
       img: ["src", "alt", "title", "width", "height"],
       span: ["class", "aria-hidden", "data-mdmaid-source-ref"],
+      details: ["open"],
+      th: ["colspan", "rowspan", "scope"],
+      td: ["colspan", "rowspan"],
+      ol: ["start", "reversed"],
+    },
+    allowedStyles: {
+      "*": {
+        color: [/^(?:#[a-f0-9]{3,8}|[a-z]{1,24}|rgba?\([\d.,%\s]+\))$/i],
+        "background-color": [/^(?:#[a-f0-9]{3,8}|[a-z]{1,24}|rgba?\([\d.,%\s]+\))$/i],
+        "text-align": [/^(?:left|right|center|justify|start|end)$/],
+        "font-weight": [/^(?:normal|bold|[1-9]00)$/],
+        "font-style": [/^(?:normal|italic)$/],
+        "text-decoration": [/^(?:none|underline|line-through)$/],
+        display: [/^(?:block|inline|inline-block|flex|inline-flex|grid|inline-grid)$/],
+        "flex-direction": [/^(?:row|column|row-reverse|column-reverse)$/],
+        "flex-wrap": [/^(?:wrap|nowrap)$/],
+        "align-items": [/^(?:start|end|center|stretch|flex-start|flex-end)$/],
+        "justify-content": [/^(?:start|end|center|space-between|space-around|space-evenly|flex-start|flex-end)$/],
+        "grid-template-columns": [/^(?:(?:[1-9]fr|auto)(?:\s+|$)){1,6}$/, /^repeat\([1-6],\s*(?:1fr|minmax\(0,\s*1fr\))\)$/],
+        ...Object.fromEntries(["width", "max-width", "min-width", "height", "max-height", "font-size", "gap", "border-radius"]
+          .map((name) => [name, [/^(?:0|[0-9]{1,4}(?:\.[0-9]{1,2})?(?:px|em|rem|%|ch))$/]])),
+        ...Object.fromEntries(["padding", "margin", "padding-top", "padding-right", "padding-bottom", "padding-left", "margin-top", "margin-right", "margin-bottom", "margin-left"]
+          .map((name) => [name, [/^(?:(?:0|[0-9]{1,4}(?:\.[0-9]{1,2})?(?:px|em|rem|%))(?:\s+|$)){1,4}$/]])),
+        border: [/^[0-9]{1,2}px\s+(?:solid|dashed|dotted)\s+(?:#[a-f0-9]{3,8}|[a-z]{1,24})$/i],
+      },
     },
     allowedClasses: {
       code: [/^language-[a-z0-9_-]+$/],
-      div: ["mermaid"],
+      div: ["mermaid", "excalidraw-source"],
       span: ["icon", "icon-link"],
     },
     allowedSchemes: ["http", "https", "mailto"],
@@ -1511,6 +1545,11 @@ function sanitizeRenderedHtml(
         const media = attribs.src
           ? sourceLinks.get(attribs.src)
           : undefined;
+        if (media && /\.excalidraw$/i.test(media.workspacePath)) {
+          return { tagName: "div", attribs: { class: "excalidraw-source",
+            "data-excalidraw-src": documentMediaRoute(document.id, media, querySuffix),
+            "aria-label": attribs.alt ?? "Excalidraw diagram" } };
+        }
         return {
           tagName,
           attribs: media
@@ -1820,6 +1859,7 @@ async function serveAsset(
   webClient: Buffer,
   documentExport: Buffer,
   webAnnotations: Buffer,
+  diagramAssets: ReadonlyMap<string, Buffer>,
 ): Promise<void> {
   if (pathname === "/assets/app.css") {
     sendAsset(response, "text/css; charset=utf-8", WEB_STYLES);
@@ -1835,6 +1875,11 @@ async function serveAsset(
   }
   if (pathname === "/assets/web-annotations.js") {
     sendAsset(response, "text/javascript; charset=utf-8", webAnnotations);
+    return;
+  }
+  const diagramAsset = diagramAssets.get(pathname);
+  if (diagramAsset) {
+    sendAsset(response, "text/javascript; charset=utf-8", diagramAsset);
     return;
   }
   if (pathname === "/assets/mermaid.min.js") {

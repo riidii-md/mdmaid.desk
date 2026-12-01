@@ -486,6 +486,37 @@ test("hides empty projects after their last visible document is archived", async
   }
 });
 
+test("preserves safe embedded HTML and styles in the reader and export responses", async () => {
+  const value = await fixture();
+  try {
+    const path = join(value.workspace, "embedded.md");
+    await writeFile(path, [
+      "# Embedded HTML", "",
+      '<section style="display: grid; gap: 12px; position: fixed; background-image: url(https://example.com/leak)">',
+      '<details open><summary>Details</summary><p style="color: #123456; text-align: center" onclick="alert(1)">Rich content <mark>highlight</mark></p></details>',
+      '<table><tr><th colspan="2">Combined</th></tr><tr><td>A</td><td>B</td></tr></table>',
+      '<a href="Backend/Features/AgentTurnV2.cs#L2">HTML source</a>',
+      '<script>globalThis.htmlInjection = true</script><iframe src="https://example.com"></iframe>',
+      '<form action="/api/v1/documents"><input autofocus onfocus="alert(1)"></form>',
+      '</section>', "", '```html', '<details>Example code</details>', '```',
+    ].join("\n"));
+    const document = await value.catalog.registerDocument({ workspaceId: "example", path, kind: "other", title: "Embedded", attention: "none" });
+    for (const route of ["render?target=web", "export"]) {
+      const response = await authorized(value, `/api/v1/documents/${document.id}/${route}`);
+      assert.equal(response.status, 200);
+      const { data } = await response.json() as { data: { content: string } };
+      assert.match(data.content, /<section style="display:grid;gap:12px">/);
+      assert.match(data.content, /<details open><summary>Details<\/summary>/);
+      assert.match(data.content, /style="color:#123456;text-align:center"/);
+      assert.match(data.content, /<mark>highlight<\/mark>/);
+      assert.match(data.content, /colspan="2"/);
+      assert.match(data.content, new RegExp(`/d/${document.id}/source/source-[a-f0-9]{20}#L2`));
+      assert.match(data.content, /&lt;details&gt;/);
+      assert.doesNotMatch(data.content, /<script|<iframe|<form|<input|onclick|onfocus|autofocus|position:|background-image|htmlInjection/i);
+    }
+  } finally { await closeFixture(value); }
+});
+
 test("renders authorized Markdown for web and terminal targets", async () => {
   const value = await fixture();
   try {
@@ -827,6 +858,37 @@ test("renders and serves authenticated workspace-local SVG media", async () => {
   } finally {
     await closeFixture(value);
   }
+});
+
+test("serves referenced Excalidraw scenes through authorized document media", async () => {
+  const value = await fixture();
+  try {
+    const path = join(value.workspace, "reference.md");
+    const asset = join(value.workspace, "flow.excalidraw");
+    const scene = JSON.stringify({ type: "excalidraw", version: 2, elements: [] });
+    await writeFile(asset, scene);
+    await writeFile(path, "# Referenced scene\n\n![Request flow](flow.excalidraw)\n");
+    const document = await value.catalog.registerDocument({ workspaceId: "example", path, kind: "other", title: "Referenced", attention: "none" });
+    const media = document.sourceLinks.find(({ href }) => href === "flow.excalidraw")!;
+    const route = `/d/${document.id}/media/${media.id}`;
+    assert.equal((await fetch(new URL(route, value.server.url))).status, 401);
+    for (const action of ["render?target=web", "export"]) {
+      const response = await authorized(value, `/api/v1/documents/${document.id}/${action}`);
+      const { data } = await response.json() as { data: { content: string } };
+      assert.match(data.content, /class="excalidraw-source"/);
+      assert.ok(data.content.includes(`data-excalidraw-src="${route}"`));
+      assert.match(data.content, /aria-label="Request flow"/);
+      assert.doesNotMatch(data.content, /<img|flow\.excalidraw/);
+    }
+    const response = await authorized(value, route);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/vnd.excalidraw+json");
+    assert.equal(await response.text(), scene);
+    await writeFile(asset, '{"type":"excalidraw","elements":"bad"}');
+    assert.equal((await authorized(value, route)).status, 410);
+    await rm(asset);
+    assert.equal((await authorized(value, route)).status, 410);
+  } finally { await closeFixture(value); }
 });
 
 test("refuses non-image files through document media routes", async () => {
@@ -1975,15 +2037,18 @@ test("pins browser modules for the lifetime of a running server", async () => {
   let clientScript = "/* client build one */";
   let exportScript = "/* export build one */";
   let annotationScript = "/* annotation build one */";
+  let diagramScript = "/* diagram build one */";
   const value = await fixture({}, {
     readWebClient: async () => Buffer.from(clientScript),
     readDocumentExport: async () => Buffer.from(exportScript),
     readWebAnnotations: async () => Buffer.from(annotationScript),
+    readDiagramAsset: async (name) => Buffer.from(`${name}: ${diagramScript}`),
   });
   try {
     clientScript = "/* client build two */";
     exportScript = "/* export build two */";
     annotationScript = "/* annotation build two */";
+    diagramScript = "/* diagram build two */";
     const response = await authorized(value, "/assets/app.js");
     assert.equal(response.status, 200);
     assert.equal(await response.text(), "/* client build one */");
@@ -1992,6 +2057,11 @@ test("pins browser modules for the lifetime of a running server", async () => {
     const annotationResponse = await authorized(value, "/assets/web-annotations.js");
     assert.equal(annotationResponse.status, 200);
     assert.equal(await annotationResponse.text(), "/* annotation build one */");
+    for (const name of ["excalidraw-client.js", "excalidraw-scene.js", "excalidraw-runtime.js"]) {
+      const diagramResponse = await authorized(value, `/assets/${name}`);
+      assert.equal(diagramResponse.status, 200);
+      assert.equal(await diagramResponse.text(), `${name}: /* diagram build one */`);
+    }
   } finally {
     await closeFixture(value);
   }
