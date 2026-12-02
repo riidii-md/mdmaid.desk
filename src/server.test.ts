@@ -1620,6 +1620,7 @@ test("bootstraps a browser cookie and serves secure workspace routes", async () 
     assert.match(pageContent, /id="feedback-general-message"/);
     assert.match(pageContent, /id="document-feedback-add-selection"/);
     assert.match(pageContent, /id="review-response"/);
+    assert.doesNotMatch(pageContent, /<textarea\b[^>]*\bmaxlength\s*=/i);
     assert.match(pageContent, /id="review-approve"/);
     assert.match(pageContent, /id="review-changes"/);
     assert.match(pageContent, /id="review-reject"/);

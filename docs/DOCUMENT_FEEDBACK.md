@@ -10,6 +10,12 @@ submission targets one exact document revision and contains an optional general
 message plus up to 32 comments. Comments use `comment-…` IDs and an intent of
 `feedback` or `todo`.
 
+General feedback and comment messages have no product-level length cap. Web and
+TUI composers, browser draft recovery, the HTTP API, and catalog storage preserve
+long messages. Empty comments and unsafe control characters are still rejected.
+Long rendered messages scroll within the feedback panel and history so editing
+and submission controls remain reachable on desktop and mobile.
+
 ## Anchors
 
 Markdown comments are selected against the renderer's versioned source map.

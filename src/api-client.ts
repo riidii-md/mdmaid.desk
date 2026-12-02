@@ -862,7 +862,6 @@ function isReviewFeedbackItem(value: unknown): boolean {
     pathSegments.every((segment) => segment !== "" && segment !== "." && segment !== "..");
   const validMessage =
     value.message.trim().length > 0 &&
-    value.message.length <= 512 &&
     !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value.message);
   if (!/^feedback-[a-f0-9]{20}$/.test(value.id) || !validPath || !validMessage) {
     return false;

@@ -118,9 +118,7 @@ const MAX_CONTEXT_LENGTH = 256;
 const MAX_FEATURE_NAME_LENGTH = 96;
 const MAX_REPOSITORY_LENGTH = 512;
 const MAX_LINKED_SOURCE_LINES = 50_000;
-const MAX_REVIEW_MESSAGE_LENGTH = 16 * 1024;
 const MAX_REVIEW_FEEDBACK_ITEMS = 32;
-const MAX_REVIEW_FEEDBACK_MESSAGE_LENGTH = 512;
 const MAX_REVIEW_FEEDBACK_PATH_LENGTH = 1_024;
 const MAX_SPACE_MATCHERS = 64;
 const TAG_PATTERN = /^[a-z0-9][a-z0-9._/-]{0,63}$/;
@@ -2612,7 +2610,6 @@ function validateCreateFeedbackCommentInput(
     (value.intent !== "feedback" && value.intent !== "todo") ||
     typeof value.message !== "string" ||
     value.message.trim() === "" ||
-    value.message.length > MAX_REVIEW_FEEDBACK_MESSAGE_LENGTH ||
     !isRecord(value.anchor)
   ) {
     throw new Error("invalid feedback comment");
@@ -2897,7 +2894,6 @@ function validateReviewFeedbackItems(value: unknown): ReviewFeedbackItem[] {
       !isSafeReviewPath(item.path) ||
       typeof item.message !== "string" ||
       item.message.trim() === "" ||
-      item.message.length > MAX_REVIEW_FEEDBACK_MESSAGE_LENGTH ||
       (item.hunkId !== undefined &&
         (typeof item.hunkId !== "string" ||
           !/^hunk-[a-f0-9]{20}$/.test(item.hunkId))) ||
@@ -3016,13 +3012,8 @@ function reviewFeedbackId(reviewRequestId: string): string {
 
 function normalizeReviewMessage(value: string): string {
   const normalized = value.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-  if (
-    normalized.length > MAX_REVIEW_MESSAGE_LENGTH ||
-    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(normalized)
-  ) {
-    throw new Error(
-      `review messages must contain at most ${MAX_REVIEW_MESSAGE_LENGTH} safe characters`,
-    );
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(normalized)) {
+    throw new Error("review messages must contain only safe characters");
   }
   return normalized;
 }

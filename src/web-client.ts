@@ -1025,7 +1025,6 @@ export function loadReviewDraft(
       value.documentId !== request.documentId ||
       value.documentRevision !== request.documentRevision ||
       typeof value.message !== "string" ||
-      value.message.length > 16 * 1024 ||
       !isSafeReviewMessage(value.message) ||
       !Array.isArray(value.items) ||
       value.items.length > 32 ||
@@ -1187,7 +1186,6 @@ export function loadDocumentFeedbackDraft(
       value.documentId !== document.id ||
       value.documentRevision !== document.revision ||
       typeof value.generalMessage !== "string" ||
-      value.generalMessage.length > 16 * 1024 ||
       !isSafeReviewMessage(value.generalMessage) ||
       !Array.isArray(value.comments) ||
       value.comments.length > 32 ||
@@ -1234,7 +1232,6 @@ function isStoredDocumentFeedbackComment(
     value.label.length > 512 ||
     typeof value.message !== "string" ||
     value.message.trim() === "" ||
-    value.message.length > 512 ||
     !isSafeReviewMessage(value.message) ||
     !isRecord(value.anchor)
   ) return false;
@@ -1286,7 +1283,6 @@ function isStoredReviewFeedbackItem(
     !isSafeReviewPath(value.path) ||
     typeof value.message !== "string" ||
     value.message.trim() === "" ||
-    value.message.length > 512 ||
     !isSafeReviewMessage(value.message) ||
     (value.hunkId !== undefined &&
       (typeof value.hunkId !== "string" ||
