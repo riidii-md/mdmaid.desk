@@ -31,6 +31,105 @@ async function selectText(locator: Locator, start: number, end: number): Promise
 }
 
 for (const width of [1280, 390]) {
+  test(`long comments survive draft reload, editing, submission, and history (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const root = await mkdtemp(join(tmpdir(), "mdmaid-long-feedback-"));
+    const workspace = join(root, "workspace");
+    await mkdir(workspace);
+    const documentPath = join(workspace, "brief.md");
+    await writeFile(documentPath, "# Brief\n\nAlpha beta should be explained.\n", "utf8");
+    const catalog = await Catalog.open(join(root, "catalog.sqlite3"), {
+      legacyStatePath: false,
+    });
+    await catalog.addWorkspace({
+      id: "example",
+      name: "Example",
+      root: workspace,
+      artifactRoots: [workspace],
+    });
+    const document = await catalog.registerDocument({
+      workspaceId: "example",
+      kind: "brief",
+      title: "Long feedback",
+      path: documentPath,
+      attention: "none",
+    });
+    const server = await startDeskServer({ catalog, port: 0, token: "long-feedback-token" });
+    const message = "Detailed comment: Україна 📝 <plain text>\n".repeat(2_000).trim();
+    const generalMessage = `General feedback:\n${message}`;
+    const editedMessage = `${message}\nEdited final sentence.`;
+    try {
+      await page.goto(`${server.url}/d/${document.id}?token=long-feedback-token`);
+      await expect(page.locator("#live-status")).toHaveText(/connected/);
+      const mappedText = page.locator("[data-mdmaid-source-ref]", {
+        hasText: "Alpha beta should be explained.",
+      });
+      await expect(async () => {
+        await selectText(mappedText, 0, 10);
+        await expect(page.locator("#document-feedback-add-selection")).toBeVisible();
+      }).toPass({ timeout: 5_000 });
+      await page.locator("#document-feedback-add-selection").click();
+      const comment = page.locator("#review-feedback-message");
+      await comment.fill(message);
+      await expect(comment).toHaveValue(message);
+      await page.locator("#review-feedback-save").click();
+      await page.locator("#feedback-general-message").fill(generalMessage);
+      await expect(page.locator("#feedback-general-message")).toHaveValue(generalMessage);
+      await page.reload();
+      await expect(page.locator("#feedback-general-message")).toHaveValue(generalMessage);
+      await expect(page.locator("#review-feedback-list")).toContainText(message);
+      const commentText = page.locator("#review-feedback-list .review-feedback-item span");
+      await expect(commentText).toBeVisible();
+      expect(await commentText.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+      expect((await commentText.boundingBox())!.height).toBeLessThanOrEqual(400);
+      expect(await page.evaluate(() => window.document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+      await page.locator("#review-feedback-list").getByRole("button", { name: /Edit feedback/ }).click();
+      await expect(comment).toHaveValue(message);
+      await comment.press("ControlOrMeta+End");
+      await comment.press("Enter");
+      await comment.pressSequentially("Edited final sentence.");
+      await expect(comment).toHaveValue(editedMessage);
+      await page.locator("#review-feedback-save").click();
+      await page.route("**/api/v1/feedback", (route) => route.fulfill({
+        status: 413,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { code: "payload_too_large", message: "Request body is too large" } }),
+      }));
+      await page.locator("#feedback-send").click();
+      await expect(page.locator("#feedback-error")).toHaveText("Request body is too large");
+      await page.reload();
+      await expect(page.locator("#feedback-general-message")).toHaveValue(generalMessage);
+      await expect(page.locator("#review-feedback-list")).toContainText(editedMessage);
+      await page.unroute("**/api/v1/feedback");
+      await page.locator("#feedback-send").click();
+      const link = page.locator("#feedback-error a");
+      await expect(link).toHaveAttribute("href", /\/f\/feedback-[a-f0-9]{20}/);
+      const href = await link.getAttribute("href");
+      const feedbackId = href!.match(/feedback-[a-f0-9]{20}/)![0];
+      const stored = catalog.getFeedback(feedbackId);
+      expect(stored?.generalMessage).toBe(generalMessage);
+      expect(stored?.comments[0]?.message).toBe(editedMessage);
+      await link.click();
+      await expect(page).toHaveURL(new RegExp(`/f/${feedbackId}`));
+      await expect(page.locator("#feedback-history")).toContainText(editedMessage);
+      await page.reload();
+      await expect(page.locator("#live-status")).toHaveText(/connected/);
+      await expect(page.locator("#feedback-history")).toContainText(editedMessage);
+      const historyText = page.locator(".feedback-history-item p").last();
+      await expect(historyText).toBeVisible();
+      expect(await historyText.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+      expect((await historyText.boundingBox())!.height).toBeLessThanOrEqual(400);
+    } finally {
+      await page.goto("about:blank");
+      await server.close();
+      catalog.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const width of [1280, 390]) {
   test(`selected-text popups persist and reopen on an ordinary document (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const root = await mkdtemp(join(tmpdir(), "mdmaid-document-feedback-"));

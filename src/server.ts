@@ -720,7 +720,7 @@ async function handleRequest(
 
   if (request.method === "POST" && url.pathname === "/api/v1/feedback") {
     const scope = parseContentScope(url.searchParams, catalog);
-    const body = await readJson(request);
+    const body = await readJson(request, null);
     if (!isRecord(body)) {
       throw new HttpError(422, "validation_error", "Invalid feedback submission");
     }
@@ -773,7 +773,7 @@ async function handleRequest(
 
   if (request.method === "POST" && url.pathname === "/api/v1/review-requests") {
     const scope = parseContentScope(url.searchParams, catalog);
-    const body = await readJson(request);
+    const body = await readJson(request, null);
     if (!isReviewRequestRegistration(body)) {
       throw new HttpError(
         422,
@@ -815,7 +815,7 @@ async function handleRequest(
   );
   if (request.method === "POST" && reviewResponseMatch) {
     const scope = parseContentScope(url.searchParams, catalog);
-    const body = await readJson(request);
+    const body = await readJson(request, null);
     if (!isReviewRequestResponse(body)) {
       throw new HttpError(
         422,
@@ -1643,13 +1643,16 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-async function readJson(request: IncomingMessage): Promise<unknown> {
+async function readJson(
+  request: IncomingMessage,
+  maxBytes: number | null = MAX_JSON_BYTES,
+): Promise<unknown> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buffer.length;
-    if (total > MAX_JSON_BYTES) {
+    if (maxBytes !== null && total > maxBytes) {
       throw new HttpError(413, "payload_too_large", "Request body is too large");
     }
     chunks.push(buffer);
@@ -2091,7 +2094,7 @@ function workspaceHtml(pathname: string, title = "mdmaid.desk"): string {
               <div id="review-feedback-list" class="review-feedback-list"></div>
               <div id="review-feedback-composer" class="review-feedback-composer" hidden>
                 <label id="review-feedback-anchor" for="review-feedback-message"></label>
-                <textarea id="review-feedback-message" rows="3" maxlength="512" placeholder="Describe the specific issue…"></textarea>
+                <textarea id="review-feedback-message" rows="3" placeholder="Describe the specific issue…"></textarea>
                 <p id="review-feedback-error" class="review-error" role="alert"></p>
                 <div class="review-feedback-actions">
                   <button id="review-feedback-save" class="action" type="button">save feedback</button>
@@ -2100,7 +2103,7 @@ function workspaceHtml(pathname: string, title = "mdmaid.desk"): string {
               </div>
             </div>
             <label for="feedback-general-message">General feedback</label>
-            <textarea id="feedback-general-message" rows="5" maxlength="16384" placeholder="Add overall feedback for the agent…"></textarea>
+            <textarea id="feedback-general-message" rows="5" placeholder="Add overall feedback for the agent…"></textarea>
             <p id="feedback-error" class="review-error" role="alert"></p>
             <div class="review-actions">
               <button id="feedback-send" class="action" type="button">send feedback</button>
@@ -2113,7 +2116,7 @@ function workspaceHtml(pathname: string, title = "mdmaid.desk"): string {
             <p id="review-request-message" class="review-message"></p>
             <p id="review-status" class="review-status"></p>
             <label for="review-response">Decision note</label>
-            <textarea id="review-response" rows="5" maxlength="16384" placeholder="Add overall context for the agent…"></textarea>
+            <textarea id="review-response" rows="5" placeholder="Add overall context for the agent…"></textarea>
             <p id="review-error" class="review-error" role="alert"></p>
             <div id="review-actions" class="review-actions">
               <button id="review-approve" class="action" type="button">approve</button>

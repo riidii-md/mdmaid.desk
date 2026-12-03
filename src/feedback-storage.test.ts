@@ -60,7 +60,7 @@ function sampleFeedback(
     documentId: document.id,
     documentRevision: document.revision,
     documentContentHash: document.contentHash,
-    generalMessage: "General note",
+    generalMessage: "General note. Україна 📝\n".repeat(2_000),
     comments: [
       {
         id: "comment-0123456789abcdef0123",
@@ -73,7 +73,7 @@ function sampleFeedback(
           prefix: "",
           suffix: " beta.",
         },
-        message: "Clarify this.",
+        message: "Clarify this. 📝\n".repeat(2_000),
       },
     ],
     createdAt: "2026-09-29T10:00:00.000Z",
@@ -292,7 +292,7 @@ test("catalog creates retry-safe selected-text feedback without changing waiting
     documentId: document.id,
     documentRevision: document.revision,
     sourceWitness: catalog.feedbackSourceWitness(document.id),
-    generalMessage: "Overall note.",
+    generalMessage: "Overall note. Україна 📝\n".repeat(2_000),
     comments: [{
       id: "comment-11111111111111111111",
       intent: "feedback" as const,
@@ -301,11 +301,13 @@ test("catalog creates retry-safe selected-text feedback without changing waiting
         start: { ref: text.ref, offset: 0 },
         end: { ref: text.ref, offset: 5 },
       },
-      message: "Explain this term.",
+      message: "Explain this term. 📝\n".repeat(2_000),
     }],
   };
 
   const created = await catalog.createFeedback(input);
+  assert.equal(created.generalMessage, input.generalMessage);
+  assert.equal(created.comments[0]?.message, input.comments[0]!.message);
   assert.equal(created.id, input.id);
   assert.equal(created.route, `/f/${input.id}`);
   assert.equal(created.comments[0]?.anchor.kind, "markdown-v1");
@@ -367,6 +369,14 @@ test("catalog creates retry-safe selected-text feedback without changing waiting
     /requires a source witness/,
   );
   catalog.close();
+  const restored = await Catalog.open(join(root, "catalog.sqlite3"), {
+    legacyStatePath: false,
+  });
+  try {
+    assert.deepEqual(restored.getFeedback(input.id), created);
+  } finally {
+    restored.close();
+  }
 });
 
 test("completes a review and stores its mixed feedback in one linked submission", async () => {

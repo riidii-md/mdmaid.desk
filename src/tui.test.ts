@@ -702,6 +702,101 @@ test("provides a dedicated Change Reviews space", () => {
   assert.match(blocked.message ?? "", /complete native diff/i);
 });
 
+test("edits and submits review comments beyond the former length limit", () => {
+  const reader = applyTuiReader(
+    createTuiState(documents, workspaces, reviewRequests),
+    documents[0]!,
+    "Rendered plan.",
+    "beautiful-mermaid",
+    [],
+  );
+  let state = handleTuiKey(reader, "c").state;
+  const prefix = "x".repeat(16 * 1024);
+  state = {
+    ...state,
+    reviewComposer: { ...state.reviewComposer!, message: prefix },
+  };
+  state = handleTuiKey(state, "z").state;
+  state = handleTuiKey(state, "enter").state;
+  state = handleTuiKey(state, "q").state;
+  state = handleTuiKey(state, "backspace").state;
+  state = handleTuiKey(state, "e").state;
+  const message = `${prefix}z\ne`;
+  assert.equal(state.reviewComposer?.message, message);
+  assert.deepEqual(handleTuiKey(state, "ctrl-d").effects, [
+    {
+      type: "review-response",
+      requestId: reviewRequests[0]!.id,
+      outcome: "changes_requested",
+      message,
+    },
+  ]);
+});
+
+test("edits and submits long hunk feedback and file todos", () => {
+  for (const kind of ["feedback", "todo"] as const) {
+    let state = applyTuiReader(
+      createTuiState(documents, workspaces, reviewRequests),
+      documents[0]!,
+      "Rendered plan.",
+      "beautiful-mermaid",
+      [],
+    );
+    const prefix = "x".repeat(512);
+    state = {
+      ...state,
+      annotationComposer: {
+        kind,
+        path: "src/auth.ts",
+        ...(kind === "feedback" ? { hunkId: "hunk-11111111111111111111" } : {}),
+        message: prefix,
+      },
+    };
+    state = handleTuiKey(state, "z").state;
+    state = handleTuiKey(state, "enter").state;
+    state = handleTuiKey(state, "q").state;
+    state = handleTuiKey(state, "backspace").state;
+    state = handleTuiKey(state, "e").state;
+    const message = `${prefix}z\ne`;
+    assert.equal(state.annotationComposer?.message, message);
+    state = handleTuiKey(state, "ctrl-d").state;
+    assert.equal(state.reader?.feedbackItems[0]?.message, message);
+    state = handleTuiKey(state, "c").state;
+    const submitted = handleTuiKey(state, "ctrl-d").effects[0];
+    assert.equal(submitted?.type, "review-response");
+    if (submitted?.type === "review-response") {
+      assert.equal(submitted.items?.[0]?.message, message);
+    }
+  }
+});
+
+test("edits and submits long general document feedback", () => {
+  let state = applyTuiReader(
+    createTuiState(documents, workspaces),
+    documents[0]!,
+    "Rendered plan.",
+    "beautiful-mermaid",
+    [],
+  );
+  state = handleTuiKey(state, "g").state;
+  const prefix = "x".repeat(16 * 1024);
+  state = { ...state, feedbackComposer: { message: prefix } };
+  state = handleTuiKey(state, "z").state;
+  state = handleTuiKey(state, "enter").state;
+  state = handleTuiKey(state, "q").state;
+  state = handleTuiKey(state, "backspace").state;
+  state = handleTuiKey(state, "e").state;
+  const message = `${prefix}z\ne`;
+  assert.equal(state.feedbackComposer?.message, message);
+  state = handleTuiKey(state, "ctrl-d").state;
+  assert.equal(state.reader?.feedbackGeneralMessage, message);
+  const submitted = handleTuiKey(state, "s").effects[0];
+  assert.equal(submitted?.type, "feedback-submit");
+  if (submitted?.type === "feedback-submit") {
+    assert.equal(submitted.input.generalMessage, message);
+  }
+});
+
 test("renders a continuous native file diff and returns multiple anchored feedback items", () => {
   const changeReview: PublicDocument = {
     ...documents[0]!,

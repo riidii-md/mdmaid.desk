@@ -2059,6 +2059,45 @@ test("binds change decisions to change-review documents", async () => {
   catalog.close();
 });
 
+test("preserves long review messages across retries and catalog reopening", async () => {
+  const { catalog, statePath, workspace } = await fixture();
+  const documentPath = join(workspace, "reports", "long-review.md");
+  await writeFile(documentPath, "# Long review\n", "utf8");
+  const document = await catalog.registerDocument({
+    workspaceId: "example",
+    kind: "plan",
+    title: "Long review",
+    path: documentPath,
+    attention: "approval",
+  });
+  const requestMessage = "  Detailed rationale: Україна 📝 <plain text>\n".repeat(2_000);
+  const message = `${requestMessage}Final response.\n  `;
+  const input = {
+    documentId: document.id,
+    kind: "plan-decision" as const,
+    requestMessage,
+  };
+  const response = { outcome: "changes_requested" as const, message };
+  const request = await catalog.createReviewRequest(input);
+  assert.equal(request.requestMessage, requestMessage);
+  assert.deepEqual(await catalog.createReviewRequest(input), request);
+  const responded = await catalog.respondToReviewRequest(request.id, response);
+  assert.equal(responded.response?.message, message);
+  assert.deepEqual(
+    await catalog.respondToReviewRequest(request.id, response),
+    responded,
+  );
+  catalog.close();
+
+  const restored = await Catalog.open(statePath, { legacyStatePath: false });
+  try {
+    assert.deepEqual(restored.getReviewRequest(request.id), responded);
+    assert.deepEqual(restored.listReviewRequests(), [responded]);
+  } finally {
+    restored.close();
+  }
+});
+
 test("records one durable human response and requires reasons for changes", async () => {
   const { catalog, workspace } = await fixture();
   const documentPath = join(workspace, "reports", "decision.md");
@@ -2176,7 +2215,7 @@ test("persists structured file, hunk, line, and todo feedback", async () => {
       line: 14,
       endLine: 17,
       side: "new" as const,
-      message: "Use constant-time comparison here.",
+      message: "Use constant-time comparison here. 📝\n".repeat(2_000),
     },
     {
       id: "feedback-33333333333333333333",
@@ -2188,7 +2227,7 @@ test("persists structured file, hunk, line, and todo feedback", async () => {
       id: "feedback-22222222222222222222",
       kind: "todo" as const,
       path: "test/auth.test.ts",
-      message: "Cover the expired-token boundary.",
+      message: "Cover the expired-token boundary. Україна\n".repeat(2_000),
     },
   ];
 

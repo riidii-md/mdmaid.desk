@@ -814,7 +814,17 @@ button.diff-line-number.selected-range {
   border-top: 1px solid var(--line);
   font-size: 11px;
 }
-.review-feedback-item span { overflow-wrap: anywhere; }
+.review-feedback-item span,
+.feedback-history-item p,
+.review-message,
+.review-status {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  max-block-size: min(24rem, 50vh);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .review-feedback-composer { margin-top: 10px; }
 .review-feedback-composer.document-feedback-popup { margin: 0; }
 .review-feedback-actions { justify-content: flex-start; margin-top: 8px; }

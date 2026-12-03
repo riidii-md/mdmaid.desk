@@ -218,7 +218,7 @@ test("uses the versioned daemon API for terminal client operations", async () =>
       id: "feedback-0123456789abcdef0123",
       documentId: document.id,
       documentRevision: document.revision,
-      generalMessage: "Readable on every document.",
+      generalMessage: "Readable on every document. Україна 📝\n".repeat(2_000),
       comments: [],
     });
     assert.equal(feedback.route, `/f/${feedback.id}`);
@@ -494,6 +494,8 @@ test("validates review requests and receives their live events", async () => {
     port: 0,
     token: "review-token",
   });
+  const requestMessage = "  Please decide and explain: Україна 📝\n".repeat(2_000);
+  const message = "  A newer review replaces this one: Україна 📝\n".repeat(2_000);
   try {
     const client = new DeskApiClient(server.url, server.token);
     const controller = new AbortController();
@@ -515,10 +517,10 @@ test("validates review requests and receives their live events", async () => {
       documentId: document.id,
       documentRevision: document.revision,
       kind: "plan-decision",
-      requestMessage: "Please decide and explain.",
+      requestMessage,
     });
     assert.equal(request.status, "pending");
-    assert.equal(request.requestMessage, "Please decide and explain.");
+    assert.equal(request.requestMessage, requestMessage);
     assert.deepEqual(await reviewEvent, {});
     assert.deepEqual(await client.getReviewRequest(request.id), request);
     assert.deepEqual(
@@ -528,13 +530,15 @@ test("validates review requests and receives their live events", async () => {
 
     const responded = await client.respondToReviewRequest(request.id, {
       outcome: "superseded",
-      message: "A newer review replaces this one.",
+      message,
     });
     assert.equal(responded.status, "superseded");
     assert.equal(
       responded.response?.message,
-      "A newer review replaces this one.",
+      message,
     );
+    assert.deepEqual(await client.getReviewRequest(request.id), responded);
+    assert.deepEqual(await client.listReviewRequests(), [responded]);
     controller.abort();
     await subscription;
   } finally {
@@ -582,7 +586,7 @@ test("reads file-level feedback from the daemon after a human decision", async (
       id: "feedback-11111111111111111111",
       kind: "feedback" as const,
       path: "docs/ai/agentic/harness-migration-plan.md",
-      message: "Leave this file unchanged.",
+      message: "Leave this file unchanged. Україна 📝\n".repeat(2_000),
     };
     const decided = await client.respondToReviewRequest(request.id, {
       outcome: "changes_requested",

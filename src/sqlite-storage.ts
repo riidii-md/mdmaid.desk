@@ -2042,7 +2042,7 @@ function validateFeedbackSubmission(submission: StoredFeedbackSubmission): void 
     !isPositiveInteger(submission.documentRevision) ||
     !/^[a-f0-9]{64}$/.test(submission.documentContentHash) ||
     (submission.generalMessage !== undefined &&
-      (!isValidFeedbackMessage(submission.generalMessage, 16 * 1024) ||
+      (!isValidFeedbackMessage(submission.generalMessage) ||
         submission.generalMessage.trim() === "")) ||
     !Array.isArray(submission.comments) ||
     submission.comments.length > 32 ||
@@ -2072,7 +2072,7 @@ function isValidFeedbackComment(value: unknown): value is FeedbackComment {
     isValidFeedbackAnchor(comment.anchor) &&
     typeof comment.message === "string" &&
     comment.message.trim() !== "" &&
-    isValidFeedbackMessage(comment.message, 512);
+    isValidFeedbackMessage(comment.message);
 }
 
 function isValidFeedbackAnchor(value: unknown): value is FeedbackAnchor {
@@ -2160,8 +2160,8 @@ function hasOnlyRecordKeys(
   return Object.keys(value).every((key) => allowed.includes(key));
 }
 
-function isValidFeedbackMessage(value: string, maximum: number): boolean {
-  return value.length <= maximum &&
+function isValidFeedbackMessage(value: string, maximum?: number): boolean {
+  return (maximum === undefined || value.length <= maximum) &&
     !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value);
 }
 
@@ -2241,7 +2241,6 @@ function isValidReviewFeedbackItem(value: unknown): value is ReviewFeedbackItem 
     isSafeFeedbackPath(item.path) &&
     typeof item.message === "string" &&
     item.message.trim() !== "" &&
-    item.message.length <= 512 &&
     !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(item.message) &&
     (item.hunkId === undefined ||
       (typeof item.hunkId === "string" && /^hunk-[a-f0-9]{20}$/.test(item.hunkId))) &&
@@ -2282,10 +2281,7 @@ function isSafeFeedbackPath(value: string): boolean {
 }
 
 function isValidReviewMessage(value: string): boolean {
-  return (
-    value.length <= 16 * 1024 &&
-    !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)
-  );
+  return !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value);
 }
 
 function isSafeRelativePath(path: string): boolean {

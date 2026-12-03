@@ -116,9 +116,11 @@ work that must be addressed. A `feedback` item identifies a safe relative
 `side` (`old` or `new`). `endLine` extends a line anchor into an inclusive
 same-side range. A path-only feedback item is file-level; a line or range
 anchor must also identify its hunk. Legacy file-level `todo` items remain accepted.
-All items carry an ID and bounded plain-text message. Unknown
-fields, unknown enum values, unsafe paths or control data, malformed anchors,
-and oversized messages are rejected. The first valid response wins atomically.
+All items carry an ID and a plain-text message. Review request,
+response, feedback, and todo messages have no product-level length cap, including
+when sent through the HTTP API. Unknown fields, unknown enum values, unsafe paths
+or control data, and malformed anchors are rejected. The first valid response
+wins atomically.
 An identical retry returns the stored result, while a different retry receives
 a conflict.
 
@@ -226,8 +228,8 @@ than treating it as approval, requested changes, or rejection.
 
 - Existing bearer/cookie authentication and browser-origin checks protect all
   review endpoints.
-- Text is length-bounded, stored through parameterized SQL, inserted into the
-  browser as text, and sanitized for terminal output.
+- Text is validated for unsafe control characters, stored through parameterized
+  SQL, inserted into the browser as text, and sanitized for terminal output.
 - Review requests cannot contain callback URLs, shell commands, provider resume
   arguments, paths, or custom executable actions.
 - The server selects and stores the private content hash; clients cannot supply
