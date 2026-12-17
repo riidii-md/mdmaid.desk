@@ -308,6 +308,7 @@ async function handleRequest(
           "scoped-content-v1",
           "workspace-reconciliation-v1",
           "document-feedback-v1",
+          "document-comments-v1",
           "live-buffer-previews-v1",
           "preview-scroll-v1",
           "terminal-scroll-blocks-v1",
@@ -689,6 +690,33 @@ async function handleRequest(
       throw error;
     }
     return;
+  }
+
+  const commentsMatch = url.pathname.match(
+    /^\/api\/v1\/documents\/(doc-[a-f0-9]{20})\/comments(?:\/(comment-[a-f0-9]{20}))?$/,
+  );
+  if (commentsMatch) {
+    const scope = parseContentScope(url.searchParams, catalog);
+    const documentId = commentsMatch[1]!;
+    const commentId = commentsMatch[2];
+    const body = request.method === "POST" ? await readJson(request, null) : undefined;
+    try {
+      if (!commentId && request.method === "GET") {
+        sendJson(response, 200, { data: catalog.getComments(documentId, scope) });
+        return;
+      }
+      if (!commentId && request.method === "POST") {
+        sendJson(response, 200, { data: await catalog.saveComment(documentId, body, scope) });
+        return;
+      }
+      if (commentId && request.method === "DELETE") {
+        catalog.removeComment(documentId, commentId, Number(url.searchParams.get("revision")), scope);
+        sendJson(response, 200, { data: { id: commentId } });
+        return;
+      }
+    } catch (error) {
+      throw mapCatalogError(error);
+    }
   }
 
   if (request.method === "GET" && url.pathname === "/api/v1/feedback") {
@@ -2085,7 +2113,7 @@ function workspaceHtml(pathname: string, title = "mdmaid.desk"): string {
           <section id="feedback-panel" class="review-panel feedback-panel" aria-labelledby="feedback-title" hidden>
             <span class="eyebrow">feedback</span>
             <h2 id="feedback-title">Comment on this document</h2>
-            <p class="review-status">Feedback is saved independently. The agent can fetch it by ID or URL.</p>
+            <p class="review-status">Save a specific comment to share it through the document URL. General feedback stays private until you send it or submit a decision.</p>
             <div id="review-feedback-section" class="review-feedback-section" hidden>
               <div class="review-feedback-heading">
                 <strong>Specific comments</strong>

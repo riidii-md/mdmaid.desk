@@ -252,7 +252,32 @@ test("shows and lists durable feedback as stable JSON", async () => {
     generalMessage: "Read this later.",
     comments: [],
   });
+  catalog.createSpace({
+    id: "outside", name: "Outside", matchers: [{ kind: "tag", value: "not-present" }],
+  });
   catalog.close();
+
+  const url = `https://desk.example/d/${document.id}`;
+  const empty = output();
+  assert.equal(await run(
+    ["comments", url, "--json"], empty, output(),
+    { statePath, connectDaemon: async () => undefined },
+  ), 0);
+  assert.deepEqual(JSON.parse(empty.text()), {
+    schemaVersion: 1, documentId: document.id, documentRevision: document.revision, comments: [],
+  });
+  const excluded = output();
+  assert.notEqual(await run(
+    ["comments", url + "?view=docs&space=outside", "--json"], output(), excluded,
+    { statePath, connectDaemon: async () => undefined },
+  ), 0);
+  assert.match(excluded.text(), /unknown document/);
+  for (const invalid of [url + "/extra", url + "?space=a&space=b", url + "?token=secret",
+    url.replace("https://", "https://secret@"), url.replace("/d/", "/f/")]) {
+    const error = output();
+    assert.notEqual(await run(["comments", invalid], output(), error, { statePath }), 0);
+    assert.doesNotMatch(error.text(), /secret/);
+  }
 
   const shown = output();
   assert.equal(await run(

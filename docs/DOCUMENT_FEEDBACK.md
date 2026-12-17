@@ -10,6 +10,34 @@ submission targets one exact document revision and contains an optional general
 message plus up to 32 comments. Comments use `comment-…` IDs and an intent of
 `feedback` or `todo`.
 
+## Read comments from a document link
+
+In the browser, click **Save feedback** on a selection, file, line, or range.
+Share the ordinary document URL with an agent that has access to the same
+Desk catalog. The agent can read the saved comments immediately.
+
+```bash
+mdmaid-desk comments 'https://mdmaid.desk.localhost/d/doc-0123456789abcdefabcd?view=docs' --json
+```
+
+The command also accepts a document ID and an optional `--space`. It uses
+the configured local daemon or catalog. It never contacts the URL host.
+A Space in the URL scopes the read and must agree with any explicit Space.
+Use a credential-free URL after authentication.
+
+The JSON result contains `schemaVersion`, `documentId`, `documentRevision`
+and `comments`. Each comment includes its ID, intent, resolved anchor and message.
+An empty list means the current revision has no saved or submitted comments.
+Edits and removals in the originating browser update the saved comments.
+Sending feedback or responding to a review moves the included comments into
+immutable history in the same transaction. They remain visible once in the
+current revision. Older revisions are excluded.
+
+General text, cancelled comments and unsaved edits stay private. A browser
+draft from an earlier release stays local until you edit and save it or
+submit it. Use **Send feedback** to include a general message or create an
+immutable submission with its own link.
+
 General feedback and comment messages have no product-level length cap. Web and
 TUI composers, browser draft recovery, the HTTP API, and catalog storage preserve
 long messages. Empty comments and unsafe control characters are still rejected.
@@ -40,12 +68,21 @@ against the exact parsed diff.
 ## API
 
 ```text
+GET    /api/v1/documents/:documentId/comments
+POST   /api/v1/documents/:documentId/comments
+DELETE /api/v1/documents/:documentId/comments/:commentId?revision=:revision
 POST /api/v1/feedback
 GET  /api/v1/feedback/:id
 GET  /api/v1/feedback?document=:documentId&revision=:revision&limit=50&cursor=:cursor
 ```
 
-List results are newest first and paginate by the immutable `(createdAt, id)`
+The comments endpoint requires the same authentication and optional Space
+as the document. POST accepts `documentRevision`, `sourceWitness` and a single
+`comment` in the same input format as a submission. Reuse the comment ID to
+edit it. DELETE affects only an unsubmitted comment on the specified current
+revision. The daemon advertises `document-comments-v1`.
+
+Feedback list results are newest first and paginate by the immutable `(createdAt, id)`
 tuple. The default page size is 50 and the maximum is 100. All endpoints obey
 the same optional Space scope as document reads.
 
@@ -92,7 +129,7 @@ Readers load paginated feedback across document revisions. Current-revision
 feedback may be placed inline; older submissions stay in history with an
 explicit `historical` revision label and are never reattached to current text.
 
-In TUI document view, `[`/`]` selects a source row, `f` comments it, `g` edits
+TUI notes remain private drafts until submission. In TUI document view, `[`/`]` selects a source row, `f` comments it, `g` edits
 general feedback, and `s` submits. In native diff view, `f` comments the current
 line or selected range and `t` comments the file. These controls remain
 available with no review request and after a review has reached a terminal
@@ -126,7 +163,7 @@ blank space uses the document page as its target. Undo removes the latest
 visual mark. Delete removes an individual mark;
 neither action deletes its canonical comment. Hide annotations changes only
 their visibility. A highlight's Comment action uses the existing feedback
-composer and Send feedback flow. Ink drawn after commenting on a highlight
+composer and saves the comment to Desk. Ink drawn after commenting on a highlight
 carries the same comment ID.
 
 Visual marks persist in this browser's storage, scoped to the document and

@@ -1,6 +1,7 @@
 import type {
   ContentScope,
   DocumentFilters,
+  FeedbackComment,
   FeedbackStoragePage,
   FeedbackSubmissionFilters,
   ReviewRequestFilters,
@@ -44,6 +45,9 @@ export interface CatalogStorage {
   ): string | undefined;
   saveDocument(document: StoredDocument): void;
   deleteDocuments(ids: readonly string[]): number;
+  listDocumentComments(documentId: string, revision: number): FeedbackComment[];
+  saveDocumentComment(documentId: string, revision: number, comment: FeedbackComment): boolean;
+  removeDocumentComment(documentId: string, revision: number, id: string): void;
   listFeedbackSubmissions(
     filters: FeedbackSubmissionFilters,
     page: FeedbackStoragePage,

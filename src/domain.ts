@@ -90,11 +90,24 @@ export type FeedbackAnchor =
   | DiffFileFeedbackAnchor
   | DiffLinesFeedbackAnchor;
 
+export class FeedbackConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FeedbackConflictError";
+  }
+}
+
 export interface FeedbackComment {
   id: string;
   intent: FeedbackCommentIntent;
   anchor: FeedbackAnchor;
   message: string;
+}
+
+export interface DocumentComments {
+  documentId: string;
+  documentRevision: number;
+  comments: FeedbackComment[];
 }
 
 export interface StoredFeedbackSubmission {

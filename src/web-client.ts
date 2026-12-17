@@ -2879,13 +2879,7 @@ async function boot(): Promise<void> {
       remove.className = "action";
       remove.textContent = "remove";
       remove.setAttribute("aria-label", `Remove feedback on ${item.label}`);
-      remove.addEventListener("click", () => {
-        feedbackComments = feedbackComments.filter(({ id }) => id !== item.id);
-        if (feedbackEditingId === item.id) closeFeedbackComposer();
-        persistCurrentFeedbackDraft();
-        renderFeedbackPanel(current);
-        renderChangeReview();
-      });
+      remove.addEventListener("click", () => void updateSavedComment(item.id));
       row.append(edit, remove);
       reviewFeedbackList.append(row);
     }
@@ -2916,6 +2910,51 @@ async function boot(): Promise<void> {
     renderMarkdownFeedback();
   }
 
+  async function updateSavedComment(id: string, item?: WebFeedbackCommentDraft): Promise<void> {
+    const documentId = state.selectedId;
+    const revision = feedbackDraftRevision;
+    const composer = feedbackDraft;
+    if (!documentId || !revision || reviewFeedbackSave.disabled || feedbackSend.disabled) return;
+    const path = `/api/v1/documents/${documentId}/comments`;
+    const current = () => state.selectedId === documentId && feedbackDraftRevision === revision;
+    reviewFeedbackSave.disabled = true;
+    feedbackSend.disabled = true;
+    reviewFeedbackMessage.readOnly = true;
+    feedbackError.textContent = "";
+    try {
+      if (item) {
+        const { label: _label, ...comment } = item;
+        await api(path, {
+          method: "POST",
+          body: JSON.stringify({ documentRevision: revision, sourceWitness: renderedSourceWitness, comment }),
+        });
+      } else {
+        await api(`${path}/${id}?revision=${revision}`, { method: "DELETE" });
+      }
+      if (!current()) return;
+      if (item) {
+        annotations.linkComment(item.id, item.anchor);
+        feedbackComments = feedbackComments.some(c => c.id === id)
+          ? feedbackComments.map(c => c.id === id ? item : c)
+          : [...feedbackComments, item];
+      } else {
+        feedbackComments = feedbackComments.filter(c => c.id !== id);
+      }
+      if ((item && composer === feedbackDraft) || feedbackEditingId === id) closeFeedbackComposer();
+      persistCurrentFeedbackDraft();
+      renderFeedbackPanel(pendingReviewForDocument(state.reviewRequests, documentId));
+      renderChangeReview();
+    } catch (error) {
+      if (!current()) return;
+      const target = item && composer === feedbackDraft ? reviewFeedbackError : feedbackError;
+      target.textContent = error instanceof Error ? error.message : "Could not update the saved comment.";
+    } finally {
+      reviewFeedbackSave.disabled = false;
+      feedbackSend.disabled = false;
+      reviewFeedbackMessage.readOnly = false;
+    }
+  }
+
   function saveFeedback(): void {
     if (!feedbackDraft) {
       return;
@@ -2941,22 +2980,7 @@ async function boot(): Promise<void> {
       label,
       message,
     };
-    const existingIndex = feedbackComments.findIndex(({ id }) => id === item.id);
-    annotations.linkComment(item.id, item.anchor);
-    feedbackComments = existingIndex < 0
-      ? [...feedbackComments, item]
-      : feedbackComments.map((candidate, index) => index === existingIndex ? item : candidate);
-    feedbackError.textContent = "";
-    closeFeedbackComposer();
-    if (state.selectedId) {
-      const current = pendingReviewForDocument(
-        state.reviewRequests,
-        state.selectedId,
-      );
-      persistCurrentFeedbackDraft();
-      renderFeedbackPanel(current);
-      renderChangeReview();
-    }
+    void updateSavedComment(item.id, item);
   }
 
   function mappedSourceSpan(node: Node): HTMLElement | undefined {
@@ -3556,19 +3580,7 @@ async function boot(): Promise<void> {
         remove.type = "button";
         remove.className = "action";
         remove.textContent = "remove";
-        remove.addEventListener("click", () => {
-          const commentId = item.id.replace(/^feedback-/, "comment-");
-          feedbackComments = feedbackComments.filter(({ id }) => id !== commentId);
-          if (feedbackEditingId === commentId) closeFeedbackComposer();
-          persistCurrentFeedbackDraft();
-          if (state.selectedId) {
-            renderFeedbackPanel(pendingReviewForDocument(
-              state.reviewRequests,
-              state.selectedId,
-            ));
-          }
-          renderChangeReview();
-        });
+        remove.addEventListener("click", () => void updateSavedComment(draftId));
         actions.append(edit, remove);
         block.append(actions);
       }
@@ -4055,7 +4067,7 @@ async function boot(): Promise<void> {
   }
 
   async function respondToReview(outcome: ReviewOutcome): Promise<void> {
-    if (!state.selectedId) {
+    if (!state.selectedId || feedbackSend.disabled) {
       return;
     }
     const request = pendingReviewForDocument(

@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import Database from "better-sqlite3";
 
 import {
+  FeedbackConflictError,
   isAttention,
   isDocumentKind,
   isReviewKind,
@@ -37,7 +39,7 @@ import {
 } from "./domain.js";
 import type { CatalogStorage } from "./storage.js";
 
-export const SQLITE_SCHEMA_VERSION = 10;
+export const SQLITE_SCHEMA_VERSION = 11;
 
 interface WorkspaceRow {
   id: string;
@@ -186,6 +188,19 @@ interface FeedbackCommentRow {
   message: string;
 }
 
+const DOCUMENT_COMMENTS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS document_comments (
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    document_revision INTEGER NOT NULL CHECK (document_revision > 0),
+    id TEXT NOT NULL,
+    intent TEXT NOT NULL CHECK (intent IN ('feedback', 'todo')),
+    anchor_kind TEXT NOT NULL,
+    anchor_json TEXT NOT NULL,
+    message TEXT NOT NULL,
+    PRIMARY KEY (document_id, document_revision, id)
+  ) STRICT;
+`;
+
 const INITIAL_SCHEMA = `
   CREATE TABLE workspaces (
     id TEXT PRIMARY KEY,
@@ -263,6 +278,8 @@ const INITIAL_SCHEMA = `
     stale_at TEXT,
     created_at TEXT NOT NULL
   ) STRICT;
+
+  ${DOCUMENT_COMMENTS_SCHEMA}
 
   CREATE TABLE feedback_submissions (
     id TEXT PRIMARY KEY,
@@ -934,6 +951,42 @@ export class SqliteCatalogStorage implements CatalogStorage {
     });
   }
 
+  listDocumentComments(documentId: string, revision: number): FeedbackComment[] {
+    const rows = this.#database.prepare<[string, number, string, number], FeedbackCommentRow>(
+      `SELECT '' AS submission_id, id, 0 AS ordinal, intent, anchor_kind, anchor_json, message
+       FROM document_comments WHERE document_id = ? AND document_revision = ?
+       UNION ALL
+       SELECT c.submission_id, c.id, c.ordinal, c.intent, c.anchor_kind, c.anchor_json, c.message
+       FROM feedback_comments c JOIN feedback_submissions s ON s.id = c.submission_id
+       WHERE s.document_id = ? AND s.document_revision = ?
+       ORDER BY submission_id, ordinal, id`,
+    ).all(documentId, revision, documentId, revision);
+    return rows.map(mapFeedbackCommentRow);
+  }
+
+  saveDocumentComment(documentId: string, revision: number, comment: FeedbackComment): boolean {
+    if (!isValidFeedbackComment(comment)) throw new Error("invalid document comment");
+    const saved = this.#database.prepare(
+      `INSERT INTO document_comments (
+         document_id, document_revision, id, intent, anchor_kind, anchor_json, message
+       ) SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+         SELECT 1 FROM feedback_comments c JOIN feedback_submissions s ON s.id = c.submission_id
+         WHERE s.document_id = ? AND s.document_revision = ? AND c.id = ?
+       )
+       ON CONFLICT(document_id, document_revision, id) DO UPDATE SET
+         intent = excluded.intent, anchor_kind = excluded.anchor_kind,
+         anchor_json = excluded.anchor_json, message = excluded.message`,
+    ).run(documentId, revision, comment.id, comment.intent, comment.anchor.kind,
+      JSON.stringify(comment.anchor), comment.message, documentId, revision, comment.id);
+    return saved.changes === 1;
+  }
+
+  removeDocumentComment(documentId: string, revision: number, id: string): void {
+    this.#database.prepare(
+      "DELETE FROM document_comments WHERE document_id = ? AND document_revision = ? AND id = ?",
+    ).run(documentId, revision, id);
+  }
+
   listFeedbackSubmissions(
     filters: FeedbackSubmissionFilters,
     page: FeedbackStoragePage,
@@ -1032,7 +1085,17 @@ export class SqliteCatalogStorage implements CatalogStorage {
            submission_id, id, ordinal, intent, anchor_kind, anchor_json, message
          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       );
+      const takeSaved = this.#database.prepare<[string, number, string], FeedbackCommentRow>(
+        `DELETE FROM document_comments
+         WHERE document_id = ? AND document_revision = ? AND id = ?
+         RETURNING '' AS submission_id, id, 0 AS ordinal, intent, anchor_kind, anchor_json, message`,
+      );
       for (const [ordinal, comment] of submission.comments.entries()) {
+        const saved = takeSaved.get(submission.documentId, submission.documentRevision, comment.id);
+        if (saved && !isDeepStrictEqual(mapFeedbackCommentRow(saved), comment)) {
+          // Throw inside the transaction to restore all saved comments and any pending review.
+          throw new FeedbackConflictError("saved comment changed since this draft was opened");
+        }
         saveComment.run(
           submission.id,
           comment.id,
@@ -1791,6 +1854,12 @@ function migrate(database: Database.Database): void {
            ON feedback_submissions(document_id, document_revision, created_at DESC, id DESC);`,
       );
       database.pragma("user_version = 10");
+    })();
+  }
+  if (rawVersion < 11) {
+    database.transaction(() => {
+      database.exec(DOCUMENT_COMMENTS_SCHEMA);
+      database.pragma("user_version = 11");
     })();
   }
 }

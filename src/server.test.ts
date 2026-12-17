@@ -112,6 +112,28 @@ function authorized(
   });
 }
 
+test("document comments require authentication and validate writes against the scoped revision", async () => {
+  const value = await fixture();
+  const path = `/api/v1/documents/${value.document.id}/comments`;
+  try {
+    assert.equal((await fetch(new URL(path, value.server.url))).status, 401);
+    assert.equal((await authorized(value, path + "?space=missing")).status, 404);
+    assert.equal((await authorized(value, path + "?space=a&space=b")).status, 400);
+    assert.equal((await authorized(value, path, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ documentRevision: value.document.revision, comment: {} }),
+    })).status, 422);
+    assert.equal((await authorized(value, path + "/comment-01234567890123456789?revision=99", {
+      method: "DELETE",
+    })).status, 409);
+    assert.deepEqual(await (await authorized(value, path)).json(), { data: {
+      documentId: value.document.id, documentRevision: value.document.revision, comments: [],
+    } });
+  } finally {
+    await closeFixture(value);
+  }
+});
+
 test("serves health publicly and protects catalog APIs", async () => {
   const value = await fixture();
   try {
@@ -127,6 +149,7 @@ test("serves health publicly and protects catalog APIs", async () => {
           "scoped-content-v1",
           "workspace-reconciliation-v1",
           "document-feedback-v1",
+          "document-comments-v1",
           "live-buffer-previews-v1",
           "preview-scroll-v1",
           "terminal-scroll-blocks-v1",
