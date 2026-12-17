@@ -2,6 +2,7 @@
 
 import { execFile } from "node:child_process";
 import type { Readable } from "node:stream";
+import { sanitizeTerminalText } from "./terminal-text.js";
 import { pipePreview } from "./preview-client.js";
 import type { TuiIo } from "./tui.js";
 import { constants as fsConstants, realpathSync } from "node:fs";
@@ -167,6 +168,7 @@ Usage:
   mdmaid-desk review respond <review-id>
       --outcome approved|changes_requested|rejected|superseded
       [--message <text>] [--json]
+  mdmaid-desk comments <document-url|document-id> [--space <id>] [--json]
   mdmaid-desk feedback show <feedback-id> [--space <id>] [--json]
   mdmaid-desk feedback list --document <document-id>
       [--revision <number>] [--cursor <cursor>] [--limit <number>]
@@ -344,6 +346,9 @@ export async function run(
     }
     if (args[0] === "review") {
       return await runReview(statePath, args.slice(1), stdout, options);
+    }
+    if (args[0] === "comments") {
+      return await runComments(statePath, args.slice(1), stdout, options);
     }
     if (args[0] === "feedback") {
       return await runFeedback(statePath, args.slice(1), stdout, options);
@@ -1535,6 +1540,65 @@ async function runReview(
   }
   writeReviewResult(stdout, request, hasFlag(parsed, "json"));
   return 0;
+}
+
+async function runComments(
+  statePath: string,
+  args: string[],
+  stdout: Writer,
+  options: RunOptions,
+): Promise<number> {
+  const parsed = parseArguments(args, new Set(["json"]));
+  rejectUnknownOptions(parsed, new Set(["space", "json"]));
+  const reference = parsed.positionals[0];
+  if (!reference || parsed.positionals.length !== 1) {
+    throw new UsageError("comments requires one document URL or ID");
+  }
+  let documentId = reference;
+  let spaceId = firstOption(parsed, "space");
+  if (!/^doc-[a-f0-9]{20}$/.test(reference)) {
+    // A shared URL identifies a local document. Never connect or send credentials to its host.
+    const url = URL.parse(reference);
+    const id = url?.pathname.match(/^\/d\/(doc-[a-f0-9]{20})$/)?.[1];
+    if (!url || !id || !["http:", "https:"].includes(url.protocol) ||
+        url.username || url.password || url.searchParams.getAll("space").length > 1 ||
+        [...url.searchParams.keys()].some(key => !["space", "view", "actions"].includes(key))) {
+      throw new UsageError("expected a credential-free document URL or document ID");
+    }
+    documentId = id;
+    const urlSpace = url.searchParams.get("space");
+    if (urlSpace !== null && spaceId !== undefined && spaceId !== urlSpace) {
+      throw new UsageError("--space conflicts with the document URL");
+    }
+    spaceId = urlSpace ?? spaceId;
+  }
+  if (spaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(spaceId)) {
+    throw new UsageError("invalid Space id");
+  }
+  const scope = spaceId === undefined ? {} : { spaceId };
+  const client = await (options.connectDaemon ?? connectToDaemon)(statePath);
+  if (client) await client.requireCapabilities("document-comments-v1");
+  const catalog = client ? undefined : await Catalog.open(statePath);
+  try {
+    const result = client
+      ? await client.getComments(documentId, scope)
+      : catalog!.getComments(documentId, scope);
+    if (hasFlag(parsed, "json")) {
+      stdout.write(`${JSON.stringify({ schemaVersion: 1, ...result })}\n`);
+    } else {
+      stdout.write(`${documentId}@${result.documentRevision} · ${result.comments.length} comments\n`);
+      for (const { intent, anchor, message } of result.comments) {
+        const location = anchor.kind === "markdown-v1"
+          ? `line ${anchor.start.line} “${anchor.exact}”`
+          : anchor.kind === "diff-file-v1" ? anchor.path
+          : `${anchor.path} (${anchor.side}) ${anchor.line}${anchor.endLine ? "-" + anchor.endLine : ""}`;
+        stdout.write(sanitizeTerminalText(`${intent} · ${location} — ${message}`) + "\n");
+      }
+    }
+    return 0;
+  } finally {
+    catalog?.close();
+  }
 }
 
 async function runFeedback(

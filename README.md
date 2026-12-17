@@ -43,7 +43,7 @@ The repository contains the first usable shared-service vertical slice:
 - daemon-first CLI writes with daemonless SQLite fallback;
 - explicit start, status, stop, login-service install, and uninstall lifecycle;
 - stable port-80 default with explicit alternate ports for isolated testing;
-- `workspace`, `validate`, `register`, `import`, `review`, `feedback`, `list`,
+- `workspace`, `validate`, `register`, `import`, `review`, `comments`, `feedback`, `list`,
   `web`, `tui`, and `daemon` commands.
 
 Stdin import and editing remain planned milestones. Document
@@ -221,7 +221,15 @@ mdmaid-desk review respond review-0123456789abcdefabcd \
 ```
 
 Feedback does not require a review request and never changes decision state.
-Agents can retrieve a submission by stable ID or enumerate a document revision:
+In the browser, save a comment on selected text or a diff, then share the
+ordinary document URL. An agent with access to the same Desk catalog can
+read current comments immediately. No **Send feedback** step is required.
+
+```bash
+mdmaid-desk comments 'https://mdmaid.desk.localhost/d/doc-0123456789abcdefabcd' --json
+```
+
+Use the following commands to retrieve an explicit submission or list history.
 
 ```bash
 mdmaid-desk feedback show feedback-0123456789abcdefabcd --json
@@ -478,8 +486,8 @@ Use `f` to attach feedback to the selected line, or press `v`, move with `j`/`k`
 and press `f` to comment on a same-side range. Use `t` to add file feedback and
 `z` to undo the most recent unsent note. In the browser, click a visible `+` or
 Shift-click another same-side line to select a range. Anchored comments appear
-inline beside the related diff and in the feedback summary. They become durable
-structured feedback when sent directly. If a decision is pending, the same
+inline beside the related diff and in the feedback summary. The browser saves each specific
+comment to Desk when you click **Save feedback**. If a decision is pending, the same
 draft can be stored atomically with that decision. Browser drafts survive
 reload and can be edited or removed before submission. Feedback has its own
 stable `/f/:id` route and can be fetched through the API or `feedback` CLI.

@@ -82,6 +82,11 @@ test("selects, persists, and renders a review comment inline", async ({ page }) 
       "src/validation.ts:4-5 (new)",
     );
 
+    expect(catalog.getComments(document.id).comments).toEqual([expect.objectContaining({
+      message: "Keep this validation block together.",
+      anchor: expect.objectContaining({ kind: "diff-lines-v1", line: 4, endLine: 5 }),
+    })]);
+    expect(catalog.listReviewRequests()[0]?.status).toBe("pending");
     await page.reload();
     await expect(page.locator(".diff-inline-feedback")).toContainText(
       "Keep this validation block together.",

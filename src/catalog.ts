@@ -31,6 +31,7 @@ import {
 } from "mdmaid";
 import { parseExcalidrawScene } from "./excalidraw-scene.js";
 import {
+  FeedbackConflictError,
   isAttention,
   isDocumentKind,
   isReviewKind,
@@ -43,6 +44,7 @@ import {
   type Attention,
   type ContentScope,
   type Document,
+  type DocumentComments,
   type DocumentFilters,
   type DocumentKind,
   type DocumentSourceLink,
@@ -329,12 +331,7 @@ export class ReviewConflictError extends Error {
   }
 }
 
-export class FeedbackConflictError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "FeedbackConflictError";
-  }
-}
+export { FeedbackConflictError };
 
 export class SpaceNotFoundError extends Error {
   constructor(readonly spaceId: string) {
@@ -623,12 +620,68 @@ export class Catalog {
     };
   }
 
-  async createFeedback(
-    input: CreateFeedbackInput,
-    scope: ContentScope = {},
-  ): Promise<FeedbackSubmission> {
-    const validated = validateCreateFeedbackInput(input);
+  getComments(documentId: string, scope: ContentScope = {}): DocumentComments {
+    validateDocumentId(documentId);
     const resolvedScope = this.#resolveScope(scope);
+    return this.#storage.transaction(() => {
+      const document = this.#storage.getDocument(documentId, resolvedScope);
+      if (!document) throw new Error(`unknown document ${documentId}`);
+      return {
+        documentId,
+        documentRevision: document.revision,
+        comments: this.#storage.listDocumentComments(documentId, document.revision),
+      };
+    });
+  }
+
+  async saveComment(
+    documentId: string,
+    input: unknown,
+    scope: ContentScope = {},
+  ): Promise<FeedbackComment> {
+    validateDocumentId(documentId);
+    if (!isRecord(input) || !hasOnlyKeys(input, ["documentRevision", "sourceWitness", "comment"]) ||
+        typeof input.documentRevision !== "number" || !Number.isSafeInteger(input.documentRevision) ||
+        input.documentRevision < 1 || typeof input.sourceWitness !== "string") {
+      throw new Error("invalid document comment");
+    }
+    const resolvedScope = this.#resolveScope(scope);
+    const { initialDocument, comments } = await this.#prepareFeedback({
+      documentId, documentRevision: input.documentRevision, sourceWitness: input.sourceWitness,
+      comments: [validateCreateFeedbackCommentInput(input.comment)],
+    }, resolvedScope);
+    const comment = comments[0]!;
+    this.#storage.transaction(() => {
+      const current = this.#storage.getDocument(documentId, resolvedScope);
+      if (!current || current.revision !== initialDocument.revision ||
+          current.contentHash !== initialDocument.contentHash) {
+        throw new FeedbackConflictError("document revision changed");
+      }
+      if (!this.#storage.saveDocumentComment(documentId, current.revision, comment)) {
+        throw new FeedbackConflictError("comment already submitted");
+      }
+    });
+    return comment;
+  }
+
+  removeComment(documentId: string, id: string, revision: number, scope: ContentScope = {}): void {
+    validateDocumentId(documentId);
+    if (!/^comment-[a-f0-9]{20}$/.test(id) || !Number.isSafeInteger(revision) || revision < 1) {
+      throw new Error("invalid document comment");
+    }
+    const resolvedScope = this.#resolveScope(scope);
+    this.#storage.transaction(() => {
+      const document = this.#storage.getDocument(documentId, resolvedScope);
+      if (!document) throw new Error(`unknown document ${documentId}`);
+      if (document.revision !== revision) throw new FeedbackConflictError("document revision changed");
+      this.#storage.removeDocumentComment(documentId, revision, id);
+    });
+  }
+
+  async #prepareFeedback(
+    validated: Pick<CreateFeedbackInput, "documentId" | "documentRevision" | "sourceWitness" | "comments">,
+    resolvedScope: ContentScope,
+  ) {
     const initialDocument = this.#storage.getDocument(
       validated.documentId,
       resolvedScope,
@@ -696,6 +749,16 @@ export class Catalog {
       ),
       message: comment.message,
     }));
+    return { initialDocument, comments };
+  }
+
+  async createFeedback(
+    input: CreateFeedbackInput,
+    scope: ContentScope = {},
+  ): Promise<FeedbackSubmission> {
+    const validated = validateCreateFeedbackInput(input);
+    const resolvedScope = this.#resolveScope(scope);
+    const { initialDocument, comments } = await this.#prepareFeedback(validated, resolvedScope);
     const candidate: StoredFeedbackSubmission = {
       id: validated.id,
       documentId: initialDocument.id,
@@ -716,8 +779,7 @@ export class Catalog {
       if (
         !document ||
         document.revision !== initialDocument.revision ||
-        document.contentHash !== initialDocument.contentHash ||
-        (inspected !== undefined && document.contentHash !== inspected.contentHash)
+        document.contentHash !== initialDocument.contentHash
       ) {
         throw new FeedbackConflictError("document revision changed");
       }

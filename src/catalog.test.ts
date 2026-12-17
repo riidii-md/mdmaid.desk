@@ -2627,7 +2627,7 @@ test("applies the SQLite schema migration and rejects a future schema", async ()
   migratedReviews.close();
 
   const database = new Database(databasePath, { readonly: true });
-  assert.equal(database.pragma("user_version", { simple: true }), 10);
+  assert.equal(database.pragma("user_version", { simple: true }), 11);
   assert.deepEqual(
     database
       .prepare<[], { name: string }>("PRAGMA table_info(documents)")
@@ -2644,6 +2644,7 @@ test("applies the SQLite schema migration and rejects a future schema", async ()
       .all()
       .map(({ name }) => name),
     [
+      "document_comments",
       "document_projects",
       "document_source_links",
       "document_tags",
@@ -2807,7 +2808,7 @@ test("migrates version four review requests without losing decisions", async () 
   migrated.close();
 
   const database = new Database(statePath, { readonly: true });
-  assert.equal(database.pragma("user_version", { simple: true }), 10);
+  assert.equal(database.pragma("user_version", { simple: true }), 11);
   const schema = database
     .prepare<[], { sql: string }>(
       "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'review_requests'",

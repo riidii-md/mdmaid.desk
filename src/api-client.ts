@@ -5,7 +5,7 @@ import {
   REVIEW_OUTCOMES,
   REVIEW_STATUSES,
 } from "./domain.js";
-import type { ContentScope } from "./domain.js";
+import type { ContentScope, DocumentComments, FeedbackComment } from "./domain.js";
 import type {
   BulkDocumentResult,
   DocumentAction,
@@ -393,6 +393,17 @@ export class DeskApiClient {
       throw new Error("Daemon returned an invalid feedback submission");
     }
     return value;
+  }
+
+  async getComments(documentId: string, scope: ContentScope = {}): Promise<DocumentComments> {
+    assertDocumentId(documentId);
+    const value = await this.#request(withScope(`/api/v1/documents/${documentId}/comments`, scope));
+    if (!isRecord(value) || value.documentId !== documentId ||
+        !isInteger(value.documentRevision) || value.documentRevision < 1 ||
+        !Array.isArray(value.comments) || !value.comments.every(isFeedbackComment)) {
+      throw new Error("Daemon returned invalid document comments");
+    }
+    return { documentId, documentRevision: value.documentRevision, comments: value.comments };
   }
 
   async listFeedback(
@@ -956,7 +967,7 @@ function isPublicFeedbackPage(value: unknown): value is PublicFeedbackPage {
     (value.nextCursor === undefined || typeof value.nextCursor === "string");
 }
 
-function isFeedbackComment(value: unknown): boolean {
+function isFeedbackComment(value: unknown): value is FeedbackComment {
   return isRecord(value) &&
     typeof value.id === "string" &&
     /^(?:comment|feedback)-[a-f0-9]{20}$/.test(value.id) &&

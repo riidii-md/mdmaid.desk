@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { expect, test, type Locator } from "@playwright/test";
 
+import { run } from "../../dist/cli.js";
+import { DeskApiClient } from "../../dist/api-client.js";
 import { Catalog } from "../../dist/catalog.js";
 import { startDeskServer } from "../../dist/server.js";
 
@@ -66,11 +68,23 @@ for (const width of [1280, 390]) {
       token: "document-feedback-token",
     });
 
+    const readComments = async () => {
+      let result = "";
+      const exit = await run(
+        ["comments", `https://desk.example/d/${document.id}#heading`, "--json"],
+        { write: (value) => { result += value; } },
+        { write: (error) => { throw new Error(error); } },
+        { connectDaemon: async () => new DeskApiClient(server.url, server.token) },
+      );
+      expect(exit).toBe(0);
+      return JSON.parse(result).comments;
+    };
     try {
       await page.goto(`${server.url}/d/${document.id}?token=document-feedback-token`);
       await expect(page.locator("#feedback-panel")).toBeVisible();
       await expect(page.locator("#review-panel")).toBeHidden();
 
+      await page.locator("#feedback-general-message").fill("Unsent private draft.");
       const mappedText = page.locator("[data-mdmaid-source-ref]", {
         hasText: "Alpha beta should be explained.",
       });
@@ -113,6 +127,11 @@ for (const width of [1280, 390]) {
       await page.screenshot({ path: test.info().outputPath("selection-popup.png") });
       await page.locator("#review-feedback-save").click();
       await expect(composer).toBeHidden();
+      const saved = await readComments();
+      expect(saved).toEqual([expect.objectContaining({
+        message: "Define this phrase.", anchor: expect.objectContaining({ kind: "markdown-v1", exact: "Alpha beta" }),
+      })]);
+      expect(catalog.listFeedback({ documentId: document.id }).items).toEqual([]);
       const marker = page.locator(".document-feedback-marker");
       const popup = page.locator("#document-feedback-popup");
       await expect(marker).toHaveCount(1);
@@ -169,6 +188,8 @@ for (const width of [1280, 390]) {
       await expect(composer).toBeHidden();
       await expect(page.locator("#document-reader")).toBeVisible();
       await expect(page.locator("#review-feedback-list")).not.toContainText("Cancelled comment");
+      const edited = [{ ...saved[0], message: "Define this phrase, please." }];
+      expect(await readComments()).toEqual(edited);
       await page.locator("#feedback-general-message").fill("Overall context.");
       await page.locator("#feedback-send").click();
 
@@ -179,6 +200,7 @@ for (const width of [1280, 390]) {
       const feedbackId = href!.match(/feedback-[a-f0-9]{20}/)?.[0];
       expect(feedbackId).toBeTruthy();
       const stored = catalog.getFeedback(feedbackId!);
+      expect(await readComments()).toEqual(edited);
       expect(stored?.generalMessage).toBe("Overall context.");
       expect(stored?.comments[0]?.message).toBe("Define this phrase, please.");
       expect(stored?.comments[0]?.anchor.kind).toBe("markdown-v1");
@@ -241,6 +263,7 @@ for (const width of [1280, 390]) {
       await expect(page.locator("#review-feedback-list")).not.toContainText(
         "Stale draft must not move.",
       );
+      expect(await readComments()).toEqual([]);
       await expect(marker).toHaveCount(0);
       await expect(popup).toBeHidden();
 

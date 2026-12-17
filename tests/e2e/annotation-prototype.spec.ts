@@ -105,6 +105,7 @@ for (const width of [1280, 390]) test(`default annotations coexist with comments
     await page.locator("#review-feedback-message").fill("Clarify the selected excerpt.");
     await page.locator("#review-feedback-save").click();
     await expect(page.locator("#review-feedback-list")).toContainText("Clarify the selected excerpt.");
+    expect(catalog.getComments(doc.id).comments.map(c => c.message)).toEqual(["Clarify the selected excerpt."]);
     const image = page.locator("#reader-content img");
     const previousImage = await image.elementHandle();
     if (!previousImage) throw new Error("The reader image is missing before feedback submission.");
@@ -293,7 +294,9 @@ for (const width of [1280, 390]) test(`default annotations coexist with comments
     await expect(page.getByRole("button", { name: "download HTML" })).toBeEnabled();
     await expect(page.locator(".annotation-ink ellipse")).toHaveCount(0);
     await writeFile(source, `# Changed revision\n\nReplacement content.\n\n![Workflow](flow.svg)\n`);
+    await catalog.reconcileReferenceDocument(doc.id);
     await expect(page.locator("#reader-content")).toContainText("Replacement content.");
+    expect(catalog.getComments(doc.id).comments).toEqual([]);
     await expect(page.locator("#annotation-list")).toContainText("stale revision");
     await expect(page.locator(".annotation-ink ellipse")).toHaveCount(0);
     await expect(page.locator("#feedback-history")).toContainText("historical");

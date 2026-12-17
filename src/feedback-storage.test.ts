@@ -7,7 +7,7 @@ import test from "node:test";
 import Database from "better-sqlite3";
 import { createMarkdownSourceMap } from "mdmaid";
 
-import { Catalog } from "./catalog.js";
+import { Catalog, FeedbackConflictError } from "./catalog.js";
 import { parseChangeReviewDiffs } from "./change-review.js";
 import type { StoredFeedbackSubmission } from "./domain.js";
 import {
@@ -172,7 +172,7 @@ test("schema 9 review feedback backfills once into linked schema 10 submissions"
   database.close();
 
   const storage = SqliteCatalogStorage.open(statePath);
-  assert.equal(SQLITE_SCHEMA_VERSION, 10);
+  assert.equal(SQLITE_SCHEMA_VERSION, 11);
   const review = storage.getReviewRequest(reviewId);
   assert.ok(review?.response?.feedbackId);
   assert.equal(review.response.message, "Please revise.");
@@ -259,6 +259,79 @@ test("rolls back schema 10 migration when legacy review feedback is malformed", 
   assert.equal(tables.some(({ name }) => name === "feedback_comments"), false);
   assert.equal(tables.some(({ name }) => name === "review_responses"), true);
   unchanged.close();
+});
+
+test("saved comments survive reopen, enforce scope and revision, and stay separate from decisions", async () => {
+  const { document, statePath } = await storageFixture();
+  const db = new Database(statePath);
+  db.exec("DROP TABLE document_comments; PRAGMA user_version = 10");
+  db.close();
+  const catalog = await Catalog.open(statePath);
+  const request = await catalog.createReviewRequest({
+    documentId: document.id, kind: "plan-decision", requestMessage: "Decide.",
+  });
+  const map = await createMarkdownSourceMap("# Document\n\nAlpha beta.\n");
+  const ref = map.segments.find(({ text }) => text === "Alpha beta.")!.ref;
+  const comment = {
+    id: "comment-12345678901234567890",
+    intent: "feedback" as const,
+    anchor: {
+      kind: "markdown-selection-v1" as const,
+      start: { ref, offset: 0 }, end: { ref, offset: 5 },
+    },
+    message: "First",
+  };
+  const input = {
+    documentRevision: document.revision,
+    sourceWitness: catalog.feedbackSourceWitness(document.id),
+    comment,
+  };
+  const excluded = { spaceId: "excluded" };
+  await assert.rejects(catalog.saveComment(document.id, input, excluded), /unknown document/);
+  await assert.rejects(catalog.saveComment(document.id, { ...input, documentRevision: 2 }), /revision/);
+  await assert.rejects(catalog.saveComment(document.id, { ...input, sourceWitness: "wrong" }), /witness/);
+  await catalog.saveComment(document.id, input);
+  catalog.close();
+
+  const reopened = await Catalog.open(statePath);
+  assert.throws(() => reopened.getComments(document.id, excluded), /unknown document/);
+  assert.equal(reopened.getComments(document.id, { spaceId: "included" }).comments[0]?.message, "First");
+  assert.equal(reopened.getReviewRequest(request.id)?.status, "pending");
+  const edit = { ...comment, message: "Edited" };
+  await reopened.saveComment(document.id, { ...input, comment: edit });
+  assert.deepEqual(reopened.getComments(document.id).comments.map(c => c.message), ["Edited"]);
+  for (const stale of [
+    comment,
+    { ...edit, intent: "todo" as const },
+    { ...edit, anchor: { ...edit.anchor, end: { ref, offset: 4 } } },
+  ]) {
+    const feedback = {
+      id: "feedback-12345678901234567890", documentId: document.id,
+      documentRevision: document.revision, sourceWitness: input.sourceWitness,
+      generalMessage: "Revise.", comments: [stale],
+    };
+    await assert.rejects(reopened.createFeedback(feedback), FeedbackConflictError);
+    await assert.rejects(reopened.respondToReviewRequest(request.id, {
+      outcome: "changes_requested", message: "Revise.", feedback,
+    }), FeedbackConflictError);
+    assert.equal(reopened.getReviewRequest(request.id)?.status, "pending");
+    assert.equal(reopened.getFeedback(feedback.id), undefined);
+    assert.deepEqual(reopened.getComments(document.id).comments.map(c => c.message), ["Edited"]);
+  }
+  assert.throws(() => reopened.removeComment(document.id, comment.id, 2), /revision/);
+  assert.throws(() => reopened.removeComment(document.id, comment.id, 1, excluded), /unknown document/);
+  reopened.removeComment(document.id, comment.id, 1);
+  assert.deepEqual(reopened.getComments(document.id).comments, []);
+  await reopened.saveComment(document.id, input);
+  await reopened.respondToReviewRequest(request.id, {
+    outcome: "changes_requested", message: "Revise.",
+    feedback: { id: "feedback-12345678901234567890", documentId: document.id,
+      documentRevision: document.revision, sourceWitness: input.sourceWitness,
+      generalMessage: "Revise.", comments: [comment] },
+  });
+  assert.deepEqual(reopened.getComments(document.id).comments.map(c => c.message), ["First"]);
+  await assert.rejects(reopened.saveComment(document.id, input), /submitted/);
+  reopened.close();
 });
 
 test("catalog creates retry-safe selected-text feedback without changing waiting state", async () => {
