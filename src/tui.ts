@@ -1862,9 +1862,6 @@ function handleReviewComposerKey(
     };
   }
   if (key === "enter") {
-    if (composer.message.length >= 16 * 1024) {
-      return { state, effects: [] };
-    }
     return {
       state: {
         ...state,
@@ -1916,7 +1913,7 @@ function handleReviewComposerKey(
       ],
     };
   }
-  if (key.length === 1 && key >= " " && composer.message.length < 16 * 1024) {
+  if (key.length === 1 && key >= " ") {
     return {
       state: {
         ...state,
@@ -2005,7 +2002,7 @@ function handleFeedbackComposerKey(
       effects: [],
     };
   }
-  if (key === "enter" && composer.message.length < 16 * 1024) {
+  if (key === "enter") {
     return {
       state: {
         ...state,
@@ -2025,7 +2022,7 @@ function handleFeedbackComposerKey(
       effects: [],
     };
   }
-  if (key.length === 1 && key >= " " && composer.message.length < 16 * 1024) {
+  if (key.length === 1 && key >= " ") {
     return {
       state: {
         ...state,
@@ -2063,7 +2060,7 @@ function handleAnnotationComposerKey(
       effects: [],
     };
   }
-  if (key === "enter" && composer.message.length < 512) {
+  if (key === "enter") {
     return {
       state: {
         ...state,
@@ -2131,7 +2128,7 @@ function handleAnnotationComposerKey(
       effects: [],
     };
   }
-  if (key.length === 1 && key >= " " && composer.message.length < 512) {
+  if (key.length === 1 && key >= " ") {
     return {
       state: {
         ...state,

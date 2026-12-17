@@ -38,6 +38,12 @@ draft from an earlier release stays local until you edit and save it or
 submit it. Use **Send feedback** to include a general message or create an
 immutable submission with its own link.
 
+General feedback and comment messages have no product-level length cap. Web and
+TUI composers, browser draft recovery, the HTTP API, and catalog storage preserve
+long messages. Empty comments and unsafe control characters are still rejected.
+Long rendered messages scroll within the feedback panel and history so editing
+and submission controls remain reachable on desktop and mobile.
+
 ## Anchors
 
 Markdown comments are selected against the renderer's versioned source map.

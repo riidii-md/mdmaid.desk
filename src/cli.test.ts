@@ -422,6 +422,8 @@ test("publishes an explicit review gate and returns its response as JSON", async
   const workspace = join(root, "workspace");
   const statePath = join(root, "state", "catalog.sqlite3");
   const documentPath = join(workspace, "plan.md");
+  const requestMessage = "Verify rollback before approval. Україна 📝\n".repeat(2_000);
+  const responseMessage = "Add a restore verification step. 📝\n".repeat(2_000);
   await mkdir(workspace);
   await writeFile(documentPath, "# Plan\n", "utf8");
   const stderr = output();
@@ -448,7 +450,7 @@ test("publishes an explicit review gate and returns its response as JSON", async
         "--expect",
         "plan-decision",
         "--request-message",
-        "Verify rollback before approval.",
+        requestMessage,
         "--json",
       ],
       publishedOutput,
@@ -466,7 +468,7 @@ test("publishes an explicit review gate and returns its response as JSON", async
   assert.equal(published.reviewRequest.status, "pending");
   assert.equal(
     published.reviewRequest.requestMessage,
-    "Verify rollback before approval.",
+    requestMessage,
   );
 
   const responseOutput = output();
@@ -479,7 +481,7 @@ test("publishes an explicit review gate and returns its response as JSON", async
         "--outcome",
         "changes_requested",
         "--message",
-        "Add a restore verification step.",
+        responseMessage,
         "--json",
       ],
       responseOutput,
@@ -490,7 +492,7 @@ test("publishes an explicit review gate and returns its response as JSON", async
   );
   assert.equal(
     JSON.parse(responseOutput.text()).reviewRequest.response.message,
-    "Add a restore verification step.",
+    responseMessage,
   );
 
   const waitOutput = output();
@@ -507,8 +509,9 @@ test("publishes an explicit review gate and returns its response as JSON", async
   assert.equal(waited.reviewRequest.status, "changes_requested");
   assert.equal(
     waited.reviewRequest.requestMessage,
-    "Verify rollback before approval.",
+    requestMessage,
   );
+  assert.equal(waited.reviewRequest.response.message, responseMessage);
 
   const createdOutput = output();
   assert.equal(

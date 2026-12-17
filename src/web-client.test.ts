@@ -947,15 +947,16 @@ test("round-trips revision-bound review drafts and removes empty drafts", () => 
     line: 14,
     endLine: 17,
     side: "new" as const,
-    message: "Keep this comment after reload.",
+    message: "Keep this comment after reload. Україна 📝\n".repeat(2_000),
   };
+  const message = "Approval context. 📝\n".repeat(2_000);
 
   persistReviewDraft(storage, request, {
-    message: "Approval context",
+    message,
     items: [item],
   });
   assert.deepEqual(loadReviewDraft(storage, request), {
-    message: "Approval context",
+    message,
     items: [item],
   });
 
@@ -1470,7 +1471,7 @@ test("persists document feedback drafts by document revision", () => {
     removeItem: (key) => void values.delete(key),
   };
   const draft: WebDocumentFeedbackDraft = {
-    generalMessage: "Overall note",
+    generalMessage: "Overall note. Україна 📝\n".repeat(2_000),
     comments: [{
       id: "comment-11111111111111111111",
       intent: "feedback",
@@ -1480,7 +1481,7 @@ test("persists document feedback drafts by document revision", () => {
         end: { ref: "m1-s1", offset: 5 },
       },
       label: "hello",
-      message: "Clarify this.",
+      message: "Clarify this. 📝\n".repeat(2_000),
     }],
   };
   persistDocumentFeedbackDraft(storage, documents[0]!, draft);
