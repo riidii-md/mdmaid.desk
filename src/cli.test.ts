@@ -1705,16 +1705,24 @@ test("reuses the running daemon for the terminal workspace", async () => {
     "http://127.0.0.1:43121",
     "shared-token",
   );
+  const replacement = new (await import("./api-client.js")).DeskApiClient(
+    "http://127.0.0.1:43122",
+    "replacement-token",
+  );
   let clientSeen: DeskApiClient | undefined;
 
   const exit = await run(["tui"], stdout, stderr, {
     statePath: join(root, "catalog.sqlite3"),
-    connectDaemon: async () => sharedClient,
+    connectDaemon: async (path) => {
+      assert.equal(path, join(root, "catalog.sqlite3"));
+      return clientSeen ? replacement : sharedClient;
+    },
     startServer: async () => {
       throw new Error("must not start another daemon");
     },
-    runTui: async (client) => {
+    runTui: async (client, io) => {
       clientSeen = client;
+      assert.equal(await io?.reconnect?.(), replacement);
     },
   });
 

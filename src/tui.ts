@@ -7,6 +7,7 @@ import sliceAnsi from "slice-ansi";
 import stringWidth from "string-width";
 
 import {
+  DaemonHealthCompatibilityError,
   DeskApiError,
   type DeskApiClient,
 } from "./api-client.js";
@@ -122,6 +123,7 @@ interface TuiAnnotationComposer {
 }
 
 export interface TuiState {
+  connection?: "LIVE" | "RECONNECTING" | "OFFLINE";
   documents: PublicDocument[];
   reviewRequests: PublicReviewRequest[];
   reviewComposer?: TuiReviewComposer | undefined;
@@ -179,6 +181,7 @@ export interface TuiTransition {
 }
 
 export interface TuiIo {
+  reconnect?: () => Promise<DeskApiClient | undefined>;
   documentId?: string;
   previewId?: string;
   color?: boolean;
@@ -317,19 +320,24 @@ export function refreshTuiReader(
     sourceWitness,
     blocks,
   );
-  if (
-    !previous ||
-    previous.document.id !== document.id ||
-    previous.document.revision !== document.revision ||
-    !next.reader
-  ) {
+  if (!previous || previous.document.id !== document.id || !next.reader) {
     return next;
+  }
+  if (previous.document.revision !== document.revision) {
+    const hadDrafts = previous.feedbackItems.length || previous.markdownFeedbackItems.length ||
+      previous.feedbackGeneralMessage || state.reviewComposer || state.annotationComposer || state.feedbackComposer;
+    return hadDrafts
+      ? { ...next, message: "Revision changed · drafts for the previous revision were cleared" }
+      : next;
   }
   const fileCount = next.reader.changeReview?.files.length ?? 0;
   const changeFileIndex = clamp(previous.changeFileIndex, 0, Math.max(0, fileCount - 1));
   const hunkCount = next.reader.changeReview?.files[changeFileIndex]?.hunks.length ?? 0;
   return {
     ...next,
+    reviewComposer: state.reviewComposer,
+    annotationComposer: state.annotationComposer,
+    feedbackComposer: state.feedbackComposer,
     reader: {
       ...next.reader,
       wide: previous.wide,
@@ -444,9 +452,7 @@ export function replaceTuiDocuments(
       readerDocumentId,
     )?.id;
     const updated = documents.find(({ id }) => id === readerDocumentId);
-    if (updated) {
-      next = { ...next, reader: { ...next.reader, document: updated } };
-    } else {
+    if (!updated) {
       next = {
         ...next,
         annotationComposer: undefined,
@@ -455,8 +461,11 @@ export function replaceTuiDocuments(
         reviewComposer: undefined,
         scroll: 0,
       };
+    } else if (updated.revision === next.reader.document.revision) {
+      // Keep the reader bound to the displayed revision until its replacement renders.
+      next = { ...next, reader: { ...next.reader, document: updated } };
     }
-    if (next.reader && (nextPendingId === undefined || previousPendingId !== nextPendingId)) {
+    if (next.reader && previousPendingId !== nextPendingId) {
       next = {
         ...next,
         annotationComposer: undefined,
@@ -641,6 +650,29 @@ export function renderTui(
   return lines.join("\n");
 }
 
+function connectionFailed(error: unknown): boolean {
+  return error instanceof DeskApiError ? error.status === 401
+    : error instanceof TypeError || (error instanceof Error &&
+      (error.name === "TimeoutError" || error.name === "AbortError" || error.message === "fetch failed"));
+}
+
+function requestFailure(error: unknown, opening = false): string {
+  const retry = opening ? " · Enter to retry" : "";
+  if (error instanceof DaemonHealthCompatibilityError) return "Incompatible daemon · restart it after upgrading";
+  if (error instanceof DeskApiError && error.status === 401) return "Authentication failed" + retry;
+  if (connectionFailed(error)) return "Daemon offline" + retry + " · check daemon status";
+  if (error instanceof DeskApiError) {
+    if (error.code === "source_missing") return "Source missing · restore the file" + retry;
+    if (error.status === 403 || error.status === 404 ||
+        /outside registered artifact roots|outside private storage|symlink|EACCES|EPERM/.test(error.message)) {
+      return "Source access denied or unavailable" + retry;
+    }
+    if (error.code === "review_conflict") return "Review changed · check its current status";
+    if (error.code === "feedback_conflict") return "Feedback conflict · check the current document";
+  }
+  return opening ? "Render failed" + retry : "Desk request failed · check the current state";
+}
+
 export async function runTui(
   client: DeskApiClient,
   io: TuiIo = {},
@@ -651,9 +683,12 @@ export async function runTui(
   const color = !("NO_COLOR" in env) &&
     (io.color ?? Boolean(output.isTTY && env.TERM !== "dumb"));
   const unicode = io.unicode ?? env.TERM !== "dumb";
-  if (typeof client.requireCapabilities === "function") {
-    await client.requireCapabilities("spaces-v1", "scoped-content-v1", "terminal-scroll-blocks-v1", ...(io.previewId ? ["live-buffer-previews-v1"] : []));
-  }
+  const prepareClient = async (source: DeskApiClient): Promise<DeskApiClient> => {
+    const bounded = source.withRequestTimeout?.(10_000) ?? source;
+    await bounded.requireCapabilities?.("spaces-v1", "scoped-content-v1", "terminal-scroll-blocks-v1", ...(io.previewId ? ["live-buffer-previews-v1"] : []));
+    return bounded;
+  };
+  client = await prepareClient(client);
   const [initialDocuments, initialWorkspaces, initialReviewRequests, spaces] =
     await Promise.all([
       client.listDocuments(),
@@ -671,6 +706,7 @@ export async function runTui(
   );
   const wasRaw = input.isRaw;
   const eventController = new AbortController();
+  let subscription: AbortController | undefined;
   let finished = false;
   let processing = Promise.resolve();
   let refreshing = Promise.resolve();
@@ -764,6 +800,7 @@ export async function runTui(
     process.off("SIGWINCH", onResize);
     output.off("resize", onResize);
     eventController.abort();
+    subscription?.abort();
     if (resizeTimer) {
       clearTimeout(resizeTimer);
     }
@@ -775,6 +812,45 @@ export async function runTui(
     output.write("\u001b[?1007l\u001b[?1006l\u001b[?1002l\u001b[?1000l\u001b[?25h\u001b[?1049l");
   };
 
+  const setConnection = (connection: NonNullable<TuiState["connection"]>): void => {
+    if (finished || state.connection === connection) return;
+    state = { ...state, connection };
+    draw();
+  };
+
+  // Share discovery between the event stream and Enter. Never replay a write.
+  let discovering: Promise<void> | undefined;
+  const reconnect = async (previous: DeskApiClient): Promise<void> => {
+    if (finished || previous !== client) return;
+    if (!discovering) {
+      setConnection("RECONNECTING");
+      discovering = (async () => {
+        const next = await io.reconnect?.();
+        if (!next || finished) return;
+        const prepared = await prepareClient(next);
+        if (finished) return;
+        client = prepared;
+        subscription?.abort();
+      })().finally(() => { discovering = undefined; });
+    }
+    await discovering;
+  };
+
+  const render = async (id: string, width: number, context: ScopeContext, current = () => true) => {
+    const request = () => client.renderDocument(
+      id, "terminal", width, { color, unicode, overflow: "scroll" }, context.scope, previewFor(id),
+    );
+    const previous = client;
+    try {
+      return await request();
+    } catch (error) {
+      if (!connectionFailed(error) || finished || !scopeContextMatches(context) || !current()) throw error;
+      await reconnect(previous);
+      if (finished || !scopeContextMatches(context) || !current()) throw error;
+      return request();
+    }
+  };
+
   const renderCurrentReader = async (
     context: ScopeContext = scopeContext(),
     viewportBeforeRender = appliedViewportRevision,
@@ -784,15 +860,25 @@ export async function runTui(
     const width = readerRenderWidth(output.columns ?? 100, reader.wide);
     const generation = ++renderGeneration;
     const previewId = previewFor(reader.document.id);
-    const rendered = await client.renderDocument(
-      reader.document.id, "terminal", width, { color, unicode, overflow: "scroll" }, context.scope, previewId,
-    );
-    if (
-      finished || generation !== renderGeneration || !scopeContextMatches(context) ||
-      state.reader?.document.id !== reader.document.id || state.reader.wide !== reader.wide ||
-      previewFor(reader.document.id) !== previewId ||
-      readerRenderWidth(output.columns ?? 100, state.reader.wide) !== width
-    ) return false;
+    const current = () =>
+      !finished && generation === renderGeneration && scopeContextMatches(context) &&
+      state.reader?.document.id === reader.document.id && state.reader.wide === reader.wide &&
+      previewFor(reader.document.id) === previewId &&
+      readerRenderWidth(output.columns ?? 100, state.reader.wide) === width;
+    let rendered;
+    try {
+      rendered = await render(reader.document.id, width, context, current);
+    } catch (error) {
+      if (!current()) return false;
+      if (connectionFailed(error) || error instanceof DaemonHealthCompatibilityError) {
+        setConnection("OFFLINE");
+        subscription?.abort();
+      } else if (error instanceof DeskApiError) {
+        setConnection("LIVE");
+      }
+      throw error;
+    }
+    if (!current()) return false;
     renderedWidth = width;
     renderedRevision = rendered.document.revision;
     const scroll = state.scroll;
@@ -800,7 +886,7 @@ export async function runTui(
       state, rendered.document, rendered.content, rendered.backend, rendered.warnings,
       rendered.changeReview, rendered.sourceMap, rendered.sourceWitness, rendered.blocks,
     );
-    state = { ...state, scroll };
+    state = { ...state, scroll, connection: "LIVE" };
     rememberRenderedPreview(rendered.preview, viewportBeforeRender);
     draw();
     return true;
@@ -818,6 +904,7 @@ export async function runTui(
       return;
     }
     const scope = context.scope;
+    let opening = effect.type === "open";
     try {
       if (effect.type === "reload") {
         const [documents, workspaces, reviewRequests, nextSpaces] =
@@ -844,17 +931,12 @@ export async function runTui(
       if (effect.type === "open") {
         renderGeneration += 1;
         const width = readerRenderWidth(output.columns ?? 100);
-        const rendered = await client.renderDocument(
-          effect.documentId,
-          "terminal",
-          width,
-          { color, unicode, overflow: "scroll" },
-          scope,
-          previewFor(effect.documentId),
-        );
+        const rendered = await render(effect.documentId, width, context);
         if (finished || !scopeContextMatches(context)) {
           return;
         }
+        opening = false;
+        state = { ...state, connection: "LIVE" };
         renderedWidth = width;
         renderedRevision = rendered.document.revision;
         state = applyTuiReader(
@@ -955,12 +1037,9 @@ export async function runTui(
         reviewRequests,
       );
       if (state.reader && typeof client.listFeedback === "function") {
-        const feedbackItems = await listAllFeedback(
-          client,
-          state.reader.document.id,
-          scope,
-        );
-        if (!scopeContextMatches(context)) return;
+        const documentId = state.reader.document.id;
+        const feedbackItems = await listAllFeedback(client, documentId, scope);
+        if (!scopeContextMatches(context) || state.reader?.document.id !== documentId) return;
         state = {
           ...state,
           reader: { ...state.reader, feedbackHistory: feedbackItems },
@@ -969,7 +1048,7 @@ export async function runTui(
       draw();
     } catch (error) {
       if (
-        effect.type === "open" &&
+        opening && effect.type === "open" &&
         error instanceof DeskApiError &&
         error.code === "source_missing"
       ) {
@@ -999,20 +1078,13 @@ export async function runTui(
         }
       }
       if (scopeContextMatches(context)) {
-        state = effect.type === "reload"
-          ? applyFilters({
-              ...state,
-              documents: [],
-              workspaces: [],
-              reviewRequests: [],
-              reader: undefined,
-              mode: "queue",
-              message: error instanceof Error ? error.message : "TUI request failed",
-            })
-          : {
-              ...state,
-              message: error instanceof Error ? error.message : "TUI request failed",
-            };
+        if (connectionFailed(error) || error instanceof DaemonHealthCompatibilityError) {
+          setConnection("OFFLINE");
+          subscription?.abort();
+        } else if (opening && error instanceof DeskApiError) {
+          setConnection("LIVE");
+        }
+        state = { ...state, message: requestFailure(error, opening) };
         draw();
       }
     }
@@ -1083,7 +1155,7 @@ export async function runTui(
           }
           state = {
             ...state,
-            message: error instanceof Error ? error.message : "Resize render failed",
+            message: requestFailure(error),
           };
           draw();
         }
@@ -1109,9 +1181,10 @@ export async function runTui(
   draw();
   const scheduleCatalogRefresh = (): void => {
     const context = scopeContext();
+    const source = client;
     refreshing = refreshing
       .then(async () => {
-          if (!scopeContextMatches(context)) {
+          if (finished || source !== client || !scopeContextMatches(context)) {
             return;
           }
           const readerDocumentId = state.reader?.document.id;
@@ -1124,9 +1197,10 @@ export async function runTui(
             client.listReviewRequests({}, context.scope),
             client.listSpaces(),
           ]);
-          if (!scopeContextMatches(context)) {
+          if (finished || source !== client || !scopeContextMatches(context)) {
             return;
           }
+          setConnection("LIVE");
           state = replaceTuiDocuments(
             { ...state, spaces },
             documents,
@@ -1161,30 +1235,23 @@ export async function runTui(
           }
           draw();
         })
-      .catch(async (error: unknown) => {
-          if (finished || !scopeContextMatches(context)) {
-            return;
-          }
-          let spaces = state.spaces;
-          try {
-            spaces = await client.listSpaces();
-          } catch {
-            // Preserve the last trusted inventory when its refresh also fails.
-          }
-          if (!finished && scopeContextMatches(context)) {
-            state = applyFilters({
-              ...state,
-              spaces,
-              documents: [],
-              workspaces: [],
-              reviewRequests: [],
-              reader: undefined,
-              mode: "queue",
-              message: error instanceof Error ? error.message : "Live refresh failed",
-            });
-            draw();
-          }
-        });
+      .catch((error: unknown) => {
+        if (finished || source !== client || !scopeContextMatches(context)) return;
+        if (connectionFailed(error) || error instanceof DaemonHealthCompatibilityError) {
+          // Keep the last trusted view and all drafts while offline.
+          setConnection("OFFLINE");
+          subscription?.abort();
+          return;
+        }
+        if (error instanceof DeskApiError && error.code === "space_not_found") {
+          state = applyFilters({
+            ...state, documents: [], workspaces: [], reviewRequests: [],
+            reader: undefined, mode: "queue",
+          });
+        }
+        state = { ...state, message: requestFailure(error) };
+        draw();
+      });
   };
   const schedulePreviewScroll = (): void => {
     if (!io.documentId || !io.previewId || finished) return;
@@ -1208,7 +1275,7 @@ export async function runTui(
       } finally { scrollRefreshRunning = false; }
     })();
   };
-  const waitForReconnect = (): Promise<void> =>
+  const waitForReconnect = (delay: number): Promise<void> =>
     new Promise((resolve) => {
       const onAbort = (): void => {
         clearTimeout(timer);
@@ -1217,29 +1284,47 @@ export async function runTui(
       const timer = setTimeout(() => {
         eventController.signal.removeEventListener("abort", onAbort);
         resolve();
-      }, 250);
+      }, delay);
       eventController.signal.addEventListener("abort", onAbort, { once: true });
     });
   const subscribeCatalog = async (): Promise<void> => {
+    let delay = 250;
     while (!finished) {
+      const source = client;
+      const controller = new AbortController();
+      subscription = controller;
+      const readyTimeout = setTimeout(() => controller.abort(), 10_000);
       try {
-        await client.subscribeCatalog(scheduleCatalogRefresh, {
-          signal: eventController.signal,
+        await source.subscribeCatalog(scheduleCatalogRefresh, {
+          signal: controller.signal,
           includePreviews: Boolean(io.previewId),
           onPreviewScroll: schedulePreviewScroll,
-          onReady: scheduleCatalogRefresh,
+          onReady: () => {
+            clearTimeout(readyTimeout);
+            if (controller.signal.aborted) return;
+            delay = 250;
+            scheduleCatalogRefresh();
+          },
         });
       } catch (error) {
-        if (!finished) {
-          state = {
-            ...state,
-            message: error instanceof Error ? error.message : "Live events failed",
-          };
-          draw();
+        if (!finished && source === client && error instanceof DeskApiError && error.status === 401) {
+          state = { ...state, message: requestFailure(error) };
         }
+      } finally {
+        clearTimeout(readyTimeout);
+        subscription = undefined;
       }
-      if (!finished) {
-        await waitForReconnect();
+      if (finished) break;
+      if (source !== client) continue;
+      setConnection("OFFLINE");
+      await waitForReconnect(delay);
+      delay = Math.min(5_000, delay * 2);
+      try {
+        await reconnect(source);
+      } catch (error) {
+        if (finished) break;
+        state = { ...state, message: requestFailure(error) };
+        setConnection("OFFLINE");
       }
     }
   };
@@ -2519,10 +2604,12 @@ function renderWorkspaceTitle(
       ? "CHANGE REVIEWS"
       : "DOCUMENT INBOX";
   const left = `${theme.brand("mdmaid.desk")} ${theme.muted("/")} ${theme.styles.bold(section)}`;
+  const connection = state.connection ?? "LIVE";
   if (width < 40) {
-    return `${theme.brand("mdmaid.desk")} ${theme.styles.bold(state.mode === "reader" ? "READER" : "INBOX")}`;
+    const label = theme.styles.bold(state.mode === "reader" ? "READER" : "INBOX");
+    return connection === "LIVE" ? `${theme.brand("mdmaid.desk")} ${label}` : spread(label, theme.accent(connection), width);
   }
-  const right = theme.done(`${unicode ? "●" : "*"} LIVE`);
+  const right = connection === "LIVE" ? theme.done(`${unicode ? "●" : "*"} LIVE`) : theme.accent(connection);
   return spread(left, right, width);
 }
 
