@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Catalog } from "./catalog.js";
+import { connectToDaemon, daemonDescriptorPath, descriptorForServer, writeDaemonDescriptor } from "./daemon-state.js";
+import { startDeskServer } from "./server.js";
 import { PassThrough } from "node:stream";
 import type { ReadStream, WriteStream } from "node:tty";
 import { stripVTControlCharacters } from "node:util";
@@ -570,6 +576,9 @@ test("drops anchored TUI drafts when the rendered document revision changes", as
   assert.equal(state.reader?.markdownFeedbackItems.length, 1);
 
   const revised = { ...documents[1]!, revision: documents[1]!.revision + 1 };
+  state = replaceTuiDocuments(state, [revised]);
+  assert.equal(state.reader?.document.revision, documents[1]!.revision);
+  assert.equal(state.reader?.markdownFeedbackItems.length, 1);
   const refreshed = refreshTuiReader(
     state,
     revised,
@@ -581,6 +590,7 @@ test("drops anchored TUI drafts when the rendered document revision changes", as
     `witness-${"b".repeat(64)}`,
   );
   assert.deepEqual(refreshed.reader?.markdownFeedbackItems, []);
+  assert.match(refreshed.message ?? "", /revision changed/i);
   assert.equal(refreshed.reader?.feedbackGeneralMessage, "");
   assert.equal(refreshed.reader?.sourceWitness, `witness-${"b".repeat(64)}`);
 });
@@ -1639,6 +1649,31 @@ test("renders real tables and diagrams with horizontal scrolling enabled by defa
   await eventually(() => harness.terminal().slice(beforeEscape).includes("INBOX"));
 });
 
+test("resize renders settle the connection badge after a retry or outage", async (t) => {
+  let failures = 0;
+  const harness = await startPhoneTui(async (width) => {
+    if (failures > 0) {
+      failures--;
+      throw new TypeError("fetch failed");
+    }
+    return `rendered at ${width}`;
+  });
+  t.after(harness.close);
+  harness.input.write("\r");
+  await eventually(() => harness.actions.length === 1);
+  failures = 1;
+  harness.output.columns = 80;
+  harness.output.emit("resize");
+  await eventually(() => harness.terminal().includes("rendered at 78"));
+  assert.match(harness.terminal(), /RECONNECTING[\s\S]*LIVE/);
+  failures = 2;
+  harness.output.columns = 90;
+  harness.output.emit("resize");
+  await eventually(() => harness.terminal().includes("OFFLINE"));
+  assert.equal(failures, 0);
+  assert.equal(harness.actions.length, 1);
+});
+
 test("rerenders at the latest phone width and ignores a resize response after returning to the queue", async (t) => {
   const widths: number[] = [];
   const pending: { release?: (content: string) => void } = {};
@@ -1835,4 +1870,172 @@ test("source scroll progress reaches the top and bottom of the rendered document
   const top = scrollTuiReaderToProgress(bottom, 0, 30);
   assert.match(renderTui(top, 100, 30), /Document row 001/);
   assert.equal(scrollTuiReaderToProgress(reader, 1, 500).scroll, 0);
+});
+
+test("Enter retains the selected row offline, then opens it once on retry", async (t) => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let screen = "";
+  output.on("data", (chunk) => { screen += chunk; });
+  const ids: string[] = [];
+  const actions: string[] = [];
+  let failure: Error | undefined = new TypeError("fetch failed");
+  const client = {
+    listDocuments: async () => documents,
+    listWorkspaces: async () => workspaces,
+    listReviewRequests: async () => [],
+    listSpaces: async () => [],
+    renderDocument: async (id: string) => {
+      ids.push(id);
+      if (failure) throw failure;
+      return { document: documents.find(d => d.id === id), content: "Recovered reader", backend: "source", warnings: [] };
+    },
+    act: async (id: string, action: string) => { actions.push(action + id); },
+    subscribeCatalog: async (_: unknown, options: CatalogSubscriptionOptions) =>
+      new Promise<void>(resolve => options.signal!.addEventListener("abort", () => resolve())),
+  } as unknown as DeskApiClient;
+  const running = runTui(client, {
+    input: input as unknown as ReadStream, output: output as unknown as WriteStream, color: false,
+  });
+  t.after(async () => { input.write("q"); await running; });
+  input.write("j\r");
+  await eventually(() => screen.includes("OFFLINE") && screen.includes("Enter"));
+  const id = createTuiState(documents, workspaces).visibleDocuments[1]!.id;
+  assert.deepEqual(ids, [id, id]);
+  assert.deepEqual(actions, []);
+  assert.match(screen, /RECONNECTING/);
+  assert.doesNotMatch(screen, /fetch failed/);
+  for (const [status, message] of [[401, "Authentication"], [403, "Source access"], [500, "Render failed"]] as const) {
+    failure = new DeskApiError(status, "failure", "private-token");
+    input.write("\r");
+    await eventually(() => screen.includes(message));
+    assert.doesNotMatch(screen, /private-token/);
+    assert.deepEqual(actions, []);
+  }
+  failure = undefined;
+  input.write("\r");
+  await eventually(() => screen.includes("Recovered reader") && actions.length === 1);
+  assert.deepEqual(actions, ["opened" + id]);
+  assert.ok(ids.every(value => value === id));
+});
+
+test("Enter refreshes stale daemon credentials and opens the selected native diff", async (t) => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let screen = "";
+  output.on("data", (chunk) => { screen += chunk; });
+  const doc = { ...documents[1]!, kind: "change-review" as const };
+  const diff = parseChangeReviewDiffs([
+    "```diff", "diff --git a/foo.ts b/foo.ts", "--- a/foo.ts", "+++ b/foo.ts", "@@ -1 +1 @@", "-old", "+new", "```",
+  ].join("\n"));
+  const actions: string[] = [];
+  const streams: string[] = [];
+  const renders: string[] = [];
+  const client = (name: string) => ({
+    listDocuments: async () => [documents[0], doc],
+    listWorkspaces: async () => workspaces,
+    listReviewRequests: async () => [],
+    listSpaces: async () => [],
+    renderDocument: async (id: string) => {
+      renders.push(name + id);
+      if (name === "old") throw new DeskApiError(401, "unauthorized", "stale-token");
+      return { document: doc, content: "Narrative", changeReview: diff, backend: "source", warnings: [] };
+    },
+    act: async (id: string, action: string) => { actions.push(name + action + id); },
+    subscribeCatalog: async (_: unknown, options: CatalogSubscriptionOptions) => {
+      streams.push(name);
+      await new Promise<void>(resolve => options.signal!.addEventListener("abort", () => resolve()));
+    },
+  }) as unknown as DeskApiClient;
+  const io = {
+    input: input as unknown as ReadStream, output: output as unknown as WriteStream, color: false,
+    reconnect: async () => client("new"),
+  };
+  const running = runTui(client("old"), io);
+  t.after(async () => { input.write("q"); await running; });
+  input.write("c\r");
+  await eventually(() => screen.includes("foo.ts") && streams.includes("new"));
+  assert.deepEqual(renders, ["old" + doc.id, "new" + doc.id]);
+  assert.deepEqual(actions, ["newopened" + doc.id]);
+  assert.deepEqual(streams, ["old", "new"]);
+  assert.doesNotMatch(screen, /stale-token/);
+});
+
+test("same revision reconnect preserves composers and unsent feedback", () => {
+  const doc = documents[0]!;
+  const state = applyTuiReader(createTuiState([doc], workspaces), doc, "Content", "source", []);
+  state.feedbackComposer = { message: "Keep typing" };
+  state.reader!.feedbackGeneralMessage = "Pending";
+  const refreshed = refreshTuiReader(replaceTuiDocuments(state, [doc]), doc, "Content", "source", []);
+  assert.equal(refreshed.feedbackComposer?.message, "Keep typing");
+  assert.equal(refreshed.reader?.feedbackGeneralMessage, "Pending");
+});
+
+test("an interrupted render rediscovers a replacement daemon and still enforces source access", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "desk-tui-restart-"));
+  const statePath = join(root, "catalog.sqlite3");
+  const path = join(root, "plan.md");
+  await writeFile(path, "Restart recovery");
+  const catalog = await Catalog.open(statePath, { legacyStatePath: false });
+  await catalog.addWorkspace({ id: "test", name: "Test", root, artifactRoots: [root] });
+  const doc = await catalog.registerDocument({
+    workspaceId: "test", path, kind: "plan", title: "Open plan", attention: "none", tags: [],
+  });
+  const start = () => startDeskServer({ catalog, host: "127.0.0.1", port: 0 }, {
+    startLiveSources: () => ({ refresh() {}, async close() {} }),
+  });
+  const old = await start();
+  const replacement = await start();
+  assert.notEqual(old.port, replacement.port);
+  assert.notEqual(old.token, replacement.token);
+  const descriptor = daemonDescriptorPath(statePath);
+  await writeDaemonDescriptor(descriptor, descriptorForServer(old));
+  const reconnect = () => connectToDaemon(statePath);
+  const first = await reconnect();
+  assert.ok(first);
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let screen = "";
+  output.on("data", (chunk) => { screen += chunk; });
+  const fetch = globalThis.fetch;
+  const opened: string[] = [];
+  let interrupted = false;
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    if (url.startsWith(old.url) && url.includes("/render?")) {
+      interrupted = true;
+      await writeDaemonDescriptor(descriptor, descriptorForServer(replacement));
+      return new Response(new ReadableStream({
+        start(controller) { controller.error(new TypeError("terminated")); },
+      }));
+    }
+    if (url.endsWith("/opened")) opened.push(url);
+    return fetch(url, options);
+  });
+  const running = runTui(first, {
+    input: input as unknown as ReadStream, output: output as unknown as WriteStream, color: false, reconnect,
+  });
+  t.after(async () => {
+    input.write("q");
+    try {
+      await running;
+    } finally {
+      await Promise.all([old.close(), replacement.close()]);
+      catalog.close();
+      await rm(root, { recursive: true });
+    }
+  });
+  input.write("\r");
+  await eventually(() => screen.includes("Restart recovery") && opened.length === 1);
+  assert.ok(interrupted);
+  assert.ok(opened[0]!.startsWith(replacement.url));
+  await eventually(() => catalog.getDocument(doc.id)?.openedRevision === doc.revision);
+  await rm(path);
+  await symlink(join(root, "other.md"), path);
+  input.write("b\r");
+  await eventually(() => screen.includes("Source access"));
+  await rm(path);
+  input.write("\r");
+  await eventually(() => /source file is missing/i.test(screen));
+  assert.equal(opened.length, 1);
+  assert.ok(!screen.includes(old.token) && !screen.includes(replacement.token));
 });

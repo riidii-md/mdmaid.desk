@@ -84,6 +84,13 @@ export interface CatalogSubscriptionOptions {
 export class DeskApiClient {
   readonly #baseUrl: string;
   readonly #token: string;
+  #timeoutMs?: number;
+
+  withRequestTimeout(milliseconds: number): DeskApiClient {
+    const client = new DeskApiClient(this.#baseUrl, this.#token);
+    client.#timeoutMs = milliseconds;
+    return client;
+  }
 
   constructor(baseUrl: string, token: string) {
     const parsed = new URL(baseUrl);
@@ -601,7 +608,7 @@ export class DeskApiClient {
           throw new Error(`Daemon event stream failed (${response.status})`);
         }
         if (isErrorEnvelope(body)) {
-          throw new Error(body.error.message);
+          throw new DeskApiError(response.status, body.error.code, body.error.message);
         }
         throw new Error(`Daemon event stream failed (${response.status})`);
       }
@@ -650,18 +657,22 @@ export class DeskApiClient {
     if (options.body !== undefined) {
       headers["content-type"] = "application/json";
     }
+    const signal = options.signal ?? (this.#timeoutMs === undefined ? undefined : AbortSignal.timeout(this.#timeoutMs));
     const response = await fetch(`${this.#baseUrl}${path}`, {
       method: options.method ?? "GET",
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
       ...(options.body === undefined
         ? {}
         : { body: JSON.stringify(options.body) }),
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(signal === undefined ? {} : { signal }),
     });
     let body: unknown;
     try {
       body = await response.json();
-    } catch {
+    } catch (error) {
+      // A disconnected stream or deadline is retryable, malformed JSON is not.
+      if (!(error instanceof SyntaxError)) throw error;
+      if (response.status === 401) throw new DeskApiError(401, "unauthorized", "Authentication required");
       throw new Error(`Daemon returned a non-JSON response (${response.status})`);
     }
     if (!response.ok) {

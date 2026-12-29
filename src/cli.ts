@@ -841,9 +841,10 @@ async function runTerminal(
     throw new UsageError("--preview requires --document and a valid preview ID");
   }
   const io: TuiIo = { ...(documentId ? { documentId } : {}), ...(previewId ? { previewId } : {}) };
-  const running = await (options.connectDaemon ?? connectToDaemon)(statePath);
+  const reconnect = () => (options.connectDaemon ?? connectToDaemon)(statePath);
+  const running = await reconnect();
   if (running) {
-    await (options.runTui ?? runTerminalWorkspace)(running, io);
+    await (options.runTui ?? runTerminalWorkspace)(running, { ...io, reconnect });
     return 0;
   }
   const catalog = await Catalog.open(statePath);
