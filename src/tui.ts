@@ -3467,9 +3467,21 @@ function terminalDiffText(
   return output;
 }
 
+/** Full-width unified lines for hosts that own scrolling and selection. */
+export function renderTerminalChanges(review: ChangeReviewDiff, color: boolean): string {
+  const theme = createTuiTheme(color);
+  return review.files.map((file) => [
+    theme.accent(theme.styles.bold(`${changeStatusSymbol(file.status)} ${sanitizeTerminalText(file.path)}`)),
+    ...file.hunks.flatMap((hunk) => [
+      theme.muted(sanitizeTerminalText(hunk.header)),
+      ...renderUnifiedHunk(hunk, undefined, theme, file.path, -1, undefined, []),
+    ]),
+  ].join("\n")).join("\n\n");
+}
+
 function renderUnifiedHunk(
   hunk: ChangeReviewHunk,
-  width: number,
+  width: number | undefined,
   theme: TuiTheme,
   path: string,
   selectedIndex: number,
@@ -3498,7 +3510,7 @@ function renderUnifiedHunk(
         isSelectedChangeLine(index, selectedIndex, rangeStartIndex),
       ));
       lines.push(...terminalInlineFeedbackLines(
-        feedbackItems, path, hunk.id, line, width, theme,
+        feedbackItems, path, hunk.id, line, width ?? 0, theme,
       ));
       lines.push(formatUnifiedLine(
         next,
@@ -3514,7 +3526,7 @@ function renderUnifiedHunk(
         isSelectedChangeLine(index + 1, selectedIndex, rangeStartIndex),
       ));
       lines.push(...terminalInlineFeedbackLines(
-        feedbackItems, path, hunk.id, next, width, theme,
+        feedbackItems, path, hunk.id, next, width ?? 0, theme,
       ));
       index += 1;
       continue;
@@ -3527,7 +3539,7 @@ function renderUnifiedHunk(
       isSelectedChangeLine(index, selectedIndex, rangeStartIndex),
     ));
     lines.push(...terminalInlineFeedbackLines(
-      feedbackItems, path, hunk.id, line, width, theme,
+      feedbackItems, path, hunk.id, line, width ?? 0, theme,
     ));
   }
   return lines;
@@ -3536,17 +3548,18 @@ function renderUnifiedHunk(
 function formatUnifiedLine(
   line: ChangeReviewLine,
   text: string,
-  width: number,
+  width: number | undefined,
   theme: TuiTheme,
   selected: boolean,
 ): string {
   const prefix = `${displayLineNumber(line.oldLine)} ${displayLineNumber(line.newLine)} ${changeLineMarker(line.kind)} `;
+  const formatted = width === undefined ? prefix + text : fitLine(prefix + text, width);
   if (line.kind === "addition") {
-    const value = theme.additionLine(fitLine(`${prefix}${text}`, width));
+    const value = theme.additionLine(formatted);
     return selected ? theme.styles.underline(value) : value;
   }
   if (line.kind === "deletion") {
-    const value = theme.deletionLine(fitLine(`${prefix}${text}`, width));
+    const value = theme.deletionLine(formatted);
     return selected ? theme.styles.underline(value) : value;
   }
   const value = theme.muted(`${prefix}${text}`);
