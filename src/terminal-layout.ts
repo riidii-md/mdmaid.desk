@@ -12,6 +12,7 @@ interface LayoutOptions {
   width: number;
   color?: boolean;
   unicode?: boolean;
+  renderDiff?: (source: string) => string | undefined;
   omitFencedCodeLanguages?: readonly string[];
 }
 
@@ -47,6 +48,13 @@ export async function renderTerminalDocument(markdown: string, options: LayoutOp
   const warnings = new Set<string>();
   for (const section of sections) {
     const node = section.node;
+    if (node.type === "code" && node.lang === "diff" && options.renderDiff) {
+      const diff = options.renderDiff(section.source);
+      if (diff !== undefined) {
+        blocks.push({ kind: "wide", content: sanitizeTerminalText(diff, { preserveSgr: true }) });
+        continue;
+      }
+    }
     const codeWidth = (node.value ?? "").split("\n").reduce(
       (maximum, line) => Math.min(1_000, Math.max(maximum, stringWidth(line) + 4)),
       Math.max(8, (node.lang?.length ?? 0) + 6),

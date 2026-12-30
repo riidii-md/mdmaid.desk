@@ -397,7 +397,24 @@ daemon is running.
 
 Registration never installs or permanently starts the daemon.
 
-Run the terminal workspace:
+### Render Markdown without opening the workspace
+
+Use `mdmaid-desk-render` to embed a document in a terminal application.
+The command reads UTF-8 Markdown from standard input (up to 1 MiB), writes
+the rendered content to standard output and exits. It does not open a TUI,
+connect to a daemon, create a catalog entry or change reading state.
+
+```bash
+mdmaid-desk-render --width 72 --color < report.md
+```
+
+The width defaults to 80 columns and accepts values from 8 to 1000.
+Omit `--color` for plain output. The renderer uses the terminal reader's
+Markdown layout, Mermaid diagrams and numbered unified Git diff lines.
+The host application handles scrolling and can render again after a resize.
+Wide blocks retain their width. Input or rendering errors exit nonzero.
+
+### Open the terminal workspace
 
 ```bash
 node dist/cli.js tui

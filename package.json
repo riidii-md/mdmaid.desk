@@ -26,7 +26,8 @@
     "!dist/*.test.*"
   ],
   "bin": {
-    "mdmaid-desk": "dist/cli.js"
+    "mdmaid-desk": "dist/cli.js",
+    "mdmaid-desk-render": "dist/terminal-render.js"
   },
   "scripts": {
     "prototype:annotations": "npm run build && node scripts/annotation-prototype.mjs",
