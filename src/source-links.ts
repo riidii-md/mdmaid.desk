@@ -97,7 +97,7 @@ export function isSafeWorkspacePath(path: string): boolean {
   );
 }
 
-function collectLinkHrefs(content: Buffer): string[] {
+export function collectLinkHrefs(content: Buffer): string[] {
   const tree = fromMarkdown(content);
   const hrefs = new Set<string>();
   const definitions = new Map<string, string>();

@@ -353,3 +353,39 @@ test("wrapped desktop controls leave headings and queue actions accessible", asy
     await value.close(page);
   }
 });
+
+test("Explorer browses, searches and follows live changes without registering files", async ({
+  page,
+}) => {
+  const f = await fixture();
+  try {
+    const path = join(f.documentPath, "..", "notes.md");
+    await writeFile(path, "# Notes\n\n[Config](values.json)");
+    await writeFile(join(path, "..", "values.json"), '{"title":"violet"}');
+    await page.goto(f.server.url + "/?token=browser-test-token");
+    await page.getByRole("button", { name: "Explorer", exact: true }).click();
+    const panel = page.getByRole("dialog", { name: "Explorer" });
+    await panel.getByRole("button", { name: "notes.md", exact: true }).click();
+    await expect(panel.getByRole("heading", { name: "Notes" })).toBeVisible();
+    await expect(panel.locator(".reader .reader-content h1")).toHaveText("Notes");
+    await expect(panel.locator(".reader-toolbar")).toBeVisible();
+    await expect(panel.locator(".reader-heading")).toContainText("notes.md");
+    await expect(panel.locator(".tree [aria-current]")).toHaveAttribute("aria-label","notes.md");
+    await panel.getByRole("link", { name: "Config" }).click();
+    await expect(panel.getByText(/violet/)).toBeVisible();
+    await panel.getByRole("button", { name: "Back", exact: true }).click();
+    await writeFile(path, "# Updated");
+    await expect(panel.getByRole("heading", { name: "Updated" })).toBeVisible();
+    await panel.getByLabel("Search mode").selectOption("text");
+    await panel.getByPlaceholder("Search files").fill("violet");
+    await panel
+      .getByRole("button", { name: "values.json", exact: true })
+      .click();
+    await page.setViewportSize({ width: 375, height: 700 });
+    await expect(panel.getByText(/violet/).last()).toBeVisible();
+    await panel.getByRole("button", { name: "Tree", exact: true }).click();
+    await expect(panel.getByPlaceholder("Search files")).toBeVisible();
+  } finally {
+    await f.close(page);
+  }
+});

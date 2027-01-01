@@ -1,5 +1,6 @@
 /* mdmaid.desk web client */
 
+import { mountExplorer } from "./explorer-web.js";
 import { mountAnnotationPrototype } from "./web-annotations.js";
 import { renderExcalidrawDiagrams } from "./excalidraw-client.js";
 
@@ -1747,7 +1748,39 @@ function startWebLiveEvents(receive: (type: WebLiveEvent) => void): void {
   start();
 }
 
+async function enhanceReader(readerContent: HTMLElement, id: string, current: () => boolean): Promise<void> {
+  await renderExcalidrawDiagrams(readerContent, id);
+  if (!current()) return;
+  const mermaid = window.mermaid;
+  if (mermaid) {
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "strict",
+      theme: document.documentElement.dataset.theme === "dark" ? "dark" : "default",
+      fontFamily: "Departure Mono, monospace",
+    });
+    const nodes = Array.from(
+      readerContent.querySelectorAll<HTMLElement>(".mermaid"),
+    );
+    const sources = new Map(nodes.map((node) => [node, node.textContent ?? ""]));
+    await withVisibleMermaidLayout(readerContent, async () => {
+      await renderMermaidNodes(mermaid, nodes, (node, error) => {
+        const element = node as HTMLElement;
+        const diagnostic = mermaidErrorMessage(error);
+        element.classList.add("mermaid-error");
+        element.removeAttribute("data-processed");
+        element.textContent = [
+          `Diagram could not render: ${diagnostic}`,
+          "",
+          sources.get(element) ?? "",
+        ].join("\n");
+      }, document.fonts.ready);
+    });
+  }
+}
+
 async function boot(): Promise<void> {
+  mountExplorer(enhanceReader);
   const initialQuery = workspaceQueryState(location.search);
   const state: WebState = {
     documents: [],
@@ -3870,34 +3903,7 @@ async function boot(): Promise<void> {
       if (options.pushHistory) {
         pushDocumentHistory(id, rendered.document.route);
       }
-      await renderExcalidrawDiagrams(readerContent, rendered.document.id);
-      if (sequence !== renderSequence || state.selectedId !== id) return;
-      const mermaid = window.mermaid;
-      if (mermaid) {
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          theme: document.documentElement.dataset.theme === "dark" ? "dark" : "default",
-          fontFamily: "Departure Mono, monospace",
-        });
-        const nodes = Array.from(
-          readerContent.querySelectorAll<HTMLElement>(".mermaid"),
-        );
-        const sources = new Map(nodes.map((node) => [node, node.textContent ?? ""]));
-        await withVisibleMermaidLayout(readerContent, async () => {
-          await renderMermaidNodes(mermaid, nodes, (node, error) => {
-            const element = node as HTMLElement;
-            const diagnostic = mermaidErrorMessage(error);
-            element.classList.add("mermaid-error");
-            element.removeAttribute("data-processed");
-            element.textContent = [
-              `Diagram could not render: ${diagnostic}`,
-              "",
-              sources.get(element) ?? "",
-            ].join("\n");
-          }, document.fonts.ready);
-        });
-      }
+      await enhanceReader(readerContent, rendered.document.id, () => sequence === renderSequence && state.selectedId === id);
       if (sequence !== renderSequence || state.selectedId !== id) {
         return;
       }

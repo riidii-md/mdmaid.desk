@@ -165,6 +165,12 @@ export class DeskApiClient {
     return value;
   }
 
+  async explore(params: Record<string,string>, signal: AbortSignal): Promise<unknown> {
+    return this.#request("/api/v1/explorer?" + new URLSearchParams(params), {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(this.#timeoutMs ?? 10000)]),
+    });
+  }
+
   async listWorkspaces(scope: ContentScope = {}): Promise<PublicWorkspace[]> {
     const value = await this.#request(withScope("/api/v1/workspaces", scope));
     if (!Array.isArray(value) || !value.every(isPublicWorkspace)) {

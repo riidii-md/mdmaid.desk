@@ -1684,6 +1684,11 @@ export class Catalog {
     return { ...reconciliation, applied: true };
   }
 
+  explorerReference(workspaceId: string, path: string, scope: ContentScope) {
+    const doc = this.getDocument(documentId(workspaceId, path), scope);
+    return doc?.storage === "reference" && doc.path === path ? doc : undefined;
+  }
+
   async registerDocument(input: RegisterDocumentInput): Promise<Document> {
     const validated = validateRegisterDocumentInput(input);
     const workspace = this.#storage.getWorkspace(validated.workspaceId);
@@ -3279,7 +3284,7 @@ async function inspectLinkedSource(
   }
 }
 
-function documentMediaType(path: string, content: Buffer): DocumentMedia["contentType"] {
+export function documentMediaType(path: string, content: Buffer): DocumentMedia["contentType"] {
   const extension = extname(path).toLowerCase();
   if (extension === ".excalidraw") {
     try { parseExcalidrawScene(new TextDecoder("utf-8", { fatal: true }).decode(content)); }
