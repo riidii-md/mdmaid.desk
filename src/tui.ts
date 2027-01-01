@@ -1,9 +1,13 @@
+import { ExplorerTui } from "./explorer-tui.js";
 import type { ReadStream, WriteStream } from "node:tty";
 import type { PreviewInfo } from "./preview-sessions.js";
 import { randomUUID } from "node:crypto";
 
-import { Chalk, type ChalkInstance } from "chalk";
-import sliceAnsi from "slice-ansi";
+import type { ChalkInstance } from "chalk";
+import {
+  type TuiBorders, type TuiTheme, type ReaderLayout, workspaceFrame, fitLine, spread, truncate,
+  createBorders, createTuiTheme, renderShortcutBar, prepareReaderLayout, readerCell,
+} from "./tui-layout.js";
 import stringWidth from "string-width";
 
 import {
@@ -15,7 +19,6 @@ import {
   documentStorageLabel,
   type BulkDocumentAction,
   type FeedbackSubmissionRegistration,
-  isTerminalBlocks,
   type DocumentAction,
   type PublicDocument,
   type PublicFeedbackSubmission,
@@ -40,7 +43,6 @@ import {
   feedbackAnchorLabel,
   feedbackEndingAtLine,
   highlightDiffLine,
-  type WebSyntaxKind,
 } from "./web-client.js";
 
 type TuiMode = "queue" | "reader";
@@ -81,19 +83,6 @@ interface TuiReader {
   sourceLineIndex: number;
   livePreview?: boolean;
   sourceMap?: MarkdownSourceMapV1;
-}
-
-interface ReaderLine {
-  styled: string;
-  plain: string;
-  blockWidth: number;
-  wide: boolean;
-}
-
-interface ReaderLayout {
-  lines: ReaderLine[];
-  maxWidth: number;
-  maxWideWidth: number;
 }
 
 interface TuiReviewComposer {
@@ -181,6 +170,7 @@ export interface TuiTransition {
 }
 
 export interface TuiIo {
+  openExplorerFile?: (root: string, path: string) => Promise<void>;
   reconnect?: () => Promise<DeskApiClient | undefined>;
   documentId?: string;
   previewId?: string;
@@ -623,15 +613,6 @@ export function renderTui(
   const innerWidth = safeWidth - 2;
   const borders = createBorders(options.unicode !== false);
   const theme = createTuiTheme(options.color === true);
-  const top = theme.line(
-    `${borders.topLeft}${borders.horizontal.repeat(innerWidth)}${borders.topRight}`,
-  );
-  const bottom = theme.line(
-    `${borders.bottomLeft}${borders.horizontal.repeat(innerWidth)}${borders.bottomRight}`,
-  );
-  const divider = theme.line(
-    `${borders.middleLeft}${borders.horizontal.repeat(innerWidth)}${borders.middleRight}`,
-  );
   const title = renderWorkspaceTitle(state, innerWidth, theme, options.unicode !== false);
   const footer = state.confirmation
     ? `${theme.accent(theme.styles.bold("CONFIRM"))} ${theme.ink(confirmationMessage(state.confirmation))}  ${theme.accent("y")} yes  ${theme.accent("n")} no`
@@ -642,12 +623,7 @@ export function renderTui(
   const body = state.mode === "reader"
     ? readerLines(state, innerWidth, bodyHeight, theme, borders)
     : queueLines(state, innerWidth, bodyHeight, theme, borders);
-  const lines = [top, boxLine(title, innerWidth, borders, theme), divider];
-  for (let index = 0; index < bodyHeight; index += 1) {
-    lines.push(boxLine(body[index] ?? "", innerWidth, borders, theme));
-  }
-  lines.push(divider, boxLine(footer, innerWidth, borders, theme), bottom);
-  return lines.join("\n");
+  return workspaceFrame(title, body, footer, innerWidth, bodyHeight, theme, borders);
 }
 
 function connectionFailed(error: unknown): boolean {
@@ -760,6 +736,21 @@ export async function runTui(
     state = scrollTuiReaderToProgress(state, viewport.progress, output.rows ?? 30);
     appliedViewportRevision = viewport.revision;
   };
+  let exploring = false;
+  let explorerTimer: NodeJS.Timeout | undefined;
+  const explorer = new ExplorerTui(
+    (params, signal) => client.explore({
+      ...params, ...(state.selectedSpace ? {space: state.selectedSpace} : {}),
+    }, signal),
+    () => { if (exploring && !finished) draw(); },
+    io.openExplorerFile, color, unicode,
+  );
+  const closeExplorer = () => {
+    exploring = false;
+    clearInterval(explorerTimer);
+    explorer.model.stop();
+    previousFrame = undefined;
+  };
   const draw = (): void => {
     if (state.reader && previewFor(state.reader.document.id)) {
       state.reader.livePreview = true;
@@ -774,7 +765,7 @@ export async function runTui(
     if (size !== previousSize) previousFrame = undefined;
     previousSize = size;
     state = clampReaderScroll(state, height, width);
-    const frame = renderTui(state, width, height, { color, unicode });
+    const frame = exploring ? explorer.render(width, height) : renderTui(state, width, height, { color, unicode });
     const lines = frame.split("\n");
     if (!previousFrame) {
       output.write(`\u001b[H\u001b[2J${frame}`);
@@ -796,6 +787,7 @@ export async function runTui(
       return;
     }
     finished = true;
+    closeExplorer();
     input.off("data", onData);
     process.off("SIGWINCH", onResize);
     output.off("resize", onResize);
@@ -1095,6 +1087,36 @@ export async function runTui(
     for (const inputEvent of events) {
       if (finished) {
         return;
+      }
+      if (exploring && !(inputEvent.type === "key" && inputEvent.key === "ctrl-c")) {
+        const result = inputEvent.type === "mouse"
+          ? explorer.mouse(inputEvent.event)
+          : explorer.key(inputEvent.key);
+        if (result) {
+          closeExplorer();
+          if (result !== "exit") {
+            const context = scopeContext();
+            processing = processing.then(() => execute({type:"open",documentId:result},context));
+          }
+        }
+        draw();
+        continue;
+      }
+      const wantsExplorer = inputEvent.type === "key" ? inputEvent.key === "e"
+        : inputEvent.event.button === "left" && inputEvent.event.y === 2 &&
+          inputEvent.event.x >= ((output.columns ?? 100) >= 54 ? 15 : 2) &&
+          inputEvent.event.x <= ((output.columns ?? 100) >= 54 ? 24 : 11) && previousFrame?.[1]?.includes("e Explorer");
+      if (wantsExplorer && state.mode === "queue" &&
+          !state.searching && !state.confirmation && !state.feedbackComposer && !state.reviewComposer && !state.annotationComposer) {
+        exploring = true;
+        previousFrame = undefined;
+        void explorer.model.start();
+        explorerTimer = setInterval(() => {
+          void explorer.model.refresh(undefined,true);
+          void explorer.model.read(true);
+        }, 1800);
+        draw();
+        continue;
       }
       const transition = inputEvent.type === "mouse"
         ? handleTuiMouse(
@@ -2505,89 +2527,6 @@ function workspacesForDocuments(
   }));
 }
 
-interface TuiBorders {
-  bottomLeft: string;
-  bottomRight: string;
-  horizontal: string;
-  middleLeft: string;
-  middleRight: string;
-  topLeft: string;
-  topRight: string;
-  vertical: string;
-}
-
-interface TuiTheme {
-  accent: ChalkInstance;
-  addition: ChalkInstance;
-  additionLine: ChalkInstance;
-  brand: ChalkInstance;
-  color: boolean;
-  done: ChalkInstance;
-  ink: ChalkInstance;
-  line: ChalkInstance;
-  muted: ChalkInstance;
-  deletion: ChalkInstance;
-  deletionLine: ChalkInstance;
-  reading: ChalkInstance;
-  syntax: Record<WebSyntaxKind, ChalkInstance>;
-  styles: ChalkInstance;
-}
-
-function createBorders(unicode: boolean): TuiBorders {
-  return unicode
-    ? {
-        bottomLeft: "└",
-        bottomRight: "┘",
-        horizontal: "─",
-        middleLeft: "├",
-        middleRight: "┤",
-        topLeft: "┌",
-        topRight: "┐",
-        vertical: "│",
-      }
-    : {
-        bottomLeft: "+",
-        bottomRight: "+",
-        horizontal: "-",
-        middleLeft: "+",
-        middleRight: "+",
-        topLeft: "+",
-        topRight: "+",
-        vertical: "|",
-      };
-}
-
-function createTuiTheme(color: boolean): TuiTheme {
-  const styles = new Chalk({ level: color ? 3 : 0 });
-  return {
-    accent: styles.rgb(255, 119, 88),
-    addition: styles.rgb(105, 198, 154),
-    additionLine: styles.rgb(246, 241, 229).bgRgb(30, 82, 57),
-    brand: styles.rgb(255, 119, 88).bold,
-    color,
-    done: styles.rgb(105, 198, 154),
-    ink: styles,
-    line: styles.rgb(143, 181, 175),
-    muted: styles.rgb(170, 166, 154),
-    deletion: styles.rgb(255, 111, 111),
-    deletionLine: styles.rgb(246, 241, 229).bgRgb(92, 38, 42),
-    reading: styles.rgb(124, 160, 255),
-    syntax: {
-      plain: styles,
-      comment: styles.rgb(166, 180, 156).italic,
-      function: styles.rgb(125, 211, 232),
-      keyword: styles.rgb(227, 166, 239).bold,
-      literal: styles.rgb(255, 159, 198).bold,
-      number: styles.rgb(255, 178, 133),
-      operator: styles.rgb(209, 213, 219),
-      property: styles.rgb(145, 201, 255),
-      string: styles.rgb(255, 209, 138),
-      type: styles.rgb(142, 203, 255),
-    },
-    styles,
-  };
-}
-
 function renderWorkspaceTitle(
   state: TuiState,
   width: number,
@@ -2603,23 +2542,16 @@ function renderWorkspaceTitle(
     : state.changeReviewsOnly || state.contentMode === "change-reviews"
       ? "CHANGE REVIEWS"
       : "DOCUMENT INBOX";
-  const left = `${theme.brand("mdmaid.desk")} ${theme.muted("/")} ${theme.styles.bold(section)}`;
+  const brand = state.mode === "reader" ? theme.brand("mdmaid.desk")
+    : (width >= 52 ? theme.brand("mdmaid.desk") + "  " : "") + theme.accent("e Explorer");
+  const left = `${brand} ${theme.muted("/")} ${theme.styles.bold(section)}`;
   const connection = state.connection ?? "LIVE";
   if (width < 40) {
     const label = theme.styles.bold(state.mode === "reader" ? "READER" : "INBOX");
-    return connection === "LIVE" ? `${theme.brand("mdmaid.desk")} ${label}` : spread(label, theme.accent(connection), width);
+    return connection === "LIVE" ? `${brand} ${label}` : spread(label, theme.accent(connection), width);
   }
   const right = connection === "LIVE" ? theme.done(`${unicode ? "●" : "*"} LIVE`) : theme.accent(connection);
   return spread(left, right, width);
-}
-
-function renderShortcutBar(
-  shortcuts: readonly (readonly [string, string])[],
-  theme: TuiTheme,
-): string {
-  return shortcuts
-    .map(([key, action]) => `${theme.accent(theme.styles.bold(key))} ${theme.muted(action)}`)
-    .join(theme.muted("   "));
 }
 
 function tuiShortcuts(state: TuiState, width: number): Array<readonly [string, string]> {
@@ -3219,25 +3151,6 @@ function documentReaderExtras(state: TuiState, theme: TuiTheme): { before: strin
   };
 }
 
-function prepareReaderLayout(content: string, blocks?: TerminalBlock[]): ReaderLayout {
-  const sections = isTerminalBlocks(blocks) && blocks.map((block) => block.content).join("\n\n") === content
-    ? blocks : [{ kind: "wide" as const, content }];
-  const lines: ReaderLine[] = [];
-  let maxWidth = 0;
-  let maxWideWidth = 0;
-  for (const section of sections) {
-    if (lines.length > 0) lines.push({ styled: "", plain: "", blockWidth: 0, wide: false });
-    const safe = sanitizeTerminalText(section.content, { preserveSgr: true });
-    const rows = safe.split("\n").map((styled) => ({ styled, plain: sanitizeTerminalText(styled) }));
-    const blockWidth = rows.reduce((maximum, row) => Math.max(maximum, stringWidth(row.plain)), 0);
-    maxWidth = Math.max(maxWidth, blockWidth);
-    if (section.kind === "wide") maxWideWidth = Math.max(maxWideWidth, blockWidth);
-    for (const row of rows) lines.push({ ...row, blockWidth, wide: section.kind === "wide" });
-  }
-  if (lines.length === 0) lines.push({ styled: "", plain: "", blockWidth: 0, wide: false });
-  return { lines, maxWidth, maxWideWidth };
-}
-
 function readerLines(
   state: TuiState,
   width: number,
@@ -3302,15 +3215,7 @@ function readerLines(
       visible.push(fitLine(extras.before[index] ?? extras.after[bodyIndex - layout.lines.length] ?? "", width));
       continue;
     }
-    const text = theme.color ? line.styled : line.plain;
-    if (!(line.wide || state.reader.wide) || line.blockWidth <= width) {
-      visible.push(fitLine(text, width));
-      continue;
-    }
-    const offset = clamp(horizontalScroll, 0, Math.max(0, line.blockWidth - viewportWidth));
-    const left = offset > 0 ? (borders.vertical === "│" ? "‹" : "<") : " ";
-    const right = offset + viewportWidth < line.blockWidth ? (borders.vertical === "│" ? "›" : ">") : " ";
-    visible.push(`${theme.accent(left)}${fitLine(sliceReaderLine(text, offset, viewportWidth), viewportWidth)}${theme.accent(right)}`);
+    visible.push(readerCell(line, width, horizontalScroll, state.reader.wide, theme, borders));
   }
   const header = [
     heading,
@@ -3942,75 +3847,6 @@ function statusSymbol(status: ReadingStatus, unicode: boolean): string {
     return "✓";
   }
   return "●";
-}
-
-function boxLine(
-  value: string,
-  width: number,
-  borders: TuiBorders,
-  theme: TuiTheme,
-): string {
-  return `${theme.line(borders.vertical)}${fitLine(value, width)}${theme.line(borders.vertical)}`;
-}
-
-function fitLine(value: string, width: number): string {
-  const fitted = truncate(value, width);
-  return `${fitted}${" ".repeat(Math.max(0, width - stringWidth(fitted)))}`;
-}
-
-const terminalGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-/** Clip sanitized reader text by terminal cells, retaining SGR and whole graphemes. */
-function sliceReaderLine(value: string, start: number, width: number): string {
-  let column = 0;
-  let output = "";
-  let styled = false;
-  const end = start + width;
-  for (const part of value.split(/(\u001b\[[0-9;]*m)/)) {
-    if (column >= end) break;
-    if (part.startsWith("\u001b[")) {
-      output += part;
-      styled = true;
-      continue;
-    }
-    for (const { segment } of terminalGraphemes.segment(part)) {
-      if (column >= end) break;
-      const next = column + stringWidth(segment);
-      if (next > start) {
-        output += column < start || next > end
-          ? " ".repeat(Math.max(0, Math.min(next, end) - Math.max(column, start)))
-          : segment;
-      }
-      column = next;
-    }
-  }
-  return styled ? `${output}\u001b[0m` : output;
-}
-
-function spread(left: string, right: string, width: number): string {
-  if (width <= 0) {
-    return "";
-  }
-  const safeRight = truncate(right, Math.max(0, Math.floor(width / 2)));
-  const leftWidth = Math.max(0, width - stringWidth(safeRight) - 1);
-  const safeLeft = truncate(left, leftWidth);
-  const gap = Math.max(1, width - stringWidth(safeLeft) - stringWidth(safeRight));
-  return truncate(`${safeLeft}${" ".repeat(gap)}${safeRight}`, width);
-}
-
-function truncate(value: string, width: number): string {
-  if (width <= 0) {
-    return "";
-  }
-  const safe = sanitizeTerminalText(value, { preserveSgr: true })
-    .replace(/[\r\n]/g, " ");
-  if (stringWidth(safe) <= width) {
-    return safe;
-  }
-  if (width === 1) {
-    return "…";
-  }
-  return `${sliceAnsi(safe, 0, width - 1)}…`;
 }
 
 function readerRenderWidth(width: number, wide = false): number {

@@ -353,3 +353,40 @@ test("wrapped desktop controls leave headings and queue actions accessible", asy
     await value.close(page);
   }
 });
+
+test("Explorer browses, searches and follows live changes without registering files", async ({
+  page,
+}) => {
+  const f = await fixture();
+  try {
+    const path = join(f.documentPath, "..", "notes.md");
+    await writeFile(path, "# Notes\n\n[Config](values.json)");
+    await writeFile(join(path, "..", "values.json"), '{"title":"violet"}');
+    await page.goto(f.server.url + "/?token=browser-test-token");
+    await page.getByRole("button", { name: "Explorer", exact: true }).click();
+    const panel = page.getByRole("dialog", { name: "Explorer" });
+    await panel.getByRole("button", { name: "notes.md", exact: true }).click();
+    const content = panel.locator(".reader .reader-content");
+    await expect(content.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+    await expect(panel.locator(".reader-toolbar")).toBeVisible();
+    await expect(panel.locator(".reader-heading")).toContainText("notes.md");
+    await expect(panel.locator(".tree [aria-current]")).toHaveAttribute("aria-label","notes.md");
+    await panel.getByRole("link", { name: "Config" }).click();
+    await expect(content).toContainText("violet");
+    await panel.getByRole("button", { name: "Back", exact: true }).click();
+    await writeFile(path, "# Updated");
+    await expect(content.getByRole("heading", { name: "Updated", exact: true })).toBeVisible();
+    await panel.getByLabel("Search mode").selectOption("text");
+    await panel.getByPlaceholder("Search files").fill("violet");
+    const match = panel.getByRole("button", { name: "values.json", exact: true });
+    await expect(match).toContainText("violet");
+    await match.click();
+    await page.setViewportSize({ width: 375, height: 700 });
+    await expect(content.locator("mark")).toContainText("violet");
+    await expect(content).toBeVisible();
+    await panel.getByRole("button", { name: "Tree", exact: true }).click();
+    await expect(panel.getByPlaceholder("Search files")).toBeVisible();
+  } finally {
+    await f.close(page);
+  }
+});

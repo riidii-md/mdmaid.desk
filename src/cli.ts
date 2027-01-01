@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { localExplorerPath } from "./explorer.js";
 import { execFile } from "node:child_process";
 import type { Readable } from "node:stream";
 import { sanitizeTerminalText } from "./terminal-text.js";
@@ -853,6 +854,16 @@ async function runTerminal(
     const server = await startServer({ catalog, host: "127.0.0.1", port: 0 });
     try {
       const client = new DeskApiClient(server.url, server.token);
+      if (!process.env.SSH_CONNECTION && !process.env.SSH_TTY && !process.env.SSH_CLIENT &&
+          (process.platform === "darwin" || (process.platform === "linux" && (process.env.DISPLAY || process.env.WAYLAND_DISPLAY)))) {
+        io.openExplorerFile = async (root, path) => {
+          const name = await localExplorerPath(catalog, root, path);
+          await new Promise<void>((done, fail) => {
+            execFile(process.platform === "darwin" ? "/usr/bin/open" : "xdg-open", [name],
+              {timeout: 15000}, error => error ? fail(error) : done());
+          });
+        };
+      }
       await (options.runTui ?? runTerminalWorkspace)(client, io);
     } finally {
       await server.close();

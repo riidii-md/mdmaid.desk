@@ -108,6 +108,8 @@ test("switches global Spaces across Docs, Change reviews, and Actions", async ({
     await expect(page.locator("#archive-filter")).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(page.locator("#theme-toggle")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#explore")).toBeFocused();
 
     await expect(page.locator(".status-filters #actions-filter")).toHaveCount(1);
 

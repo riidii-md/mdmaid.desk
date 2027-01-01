@@ -11,6 +11,9 @@ export interface ExcalidrawScene {
 }
 
 export function isExcalidrawAssetSource(source: string, documentId: string): boolean {
+  if (documentId === "explorer") {
+    return /^\/api\/v1\/explorer\?op=media&root=[a-f0-9]{20}&path=[^&#]+(?:&space=[a-z0-9-]+)?$/.test(source);
+  }
   if (!/^doc-[a-f0-9]{20}$/.test(documentId)) return false;
   const match = new RegExp(`^/d/${documentId}/media/source-[a-f0-9]{20}(?:\\?([^#]*))?$`).exec(source);
   if (!match) return false;

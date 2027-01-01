@@ -1,5 +1,7 @@
+import {collectLinkHrefs} from "./source-links.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { PreviewError, PreviewSessions, servePreview } from "./preview-sessions.js";
+import { explore, explorerLink, ExplorerError } from "./explorer.js";
 import { readFile } from "node:fs/promises";
 import {
   createServer,
@@ -185,7 +187,7 @@ export async function startDeskServer(
     (dependencies.readWebClient ?? (() => readFile(WEB_CLIENT_PATH)))(),
     (dependencies.readDocumentExport ?? (() => readFile(DOCUMENT_EXPORT_PATH)))(),
     (dependencies.readWebAnnotations ?? (() => readFile(WEB_ANNOTATIONS_PATH)))(),
-    Promise.all(["excalidraw-client.js", "excalidraw-scene.js", "excalidraw-runtime.js"].map(async (name) =>
+    Promise.all(["explorer-web.js", "explorer-model.js", "excalidraw-client.js", "excalidraw-scene.js", "excalidraw-runtime.js"].map(async (name) =>
       ["/assets/" + name, await (dependencies.readDiagramAsset ?? ((asset) => readFile(new URL(asset, import.meta.url))))(name)] as const)),
   ]);
   const diagramAssets = new Map(diagramAssetEntries);
@@ -347,6 +349,62 @@ async function handleRequest(
     throw new HttpError(401, "unauthorized", "Authentication required");
   }
   authorizeOrigin(request, auth, baseUrl);
+
+  if (request.method === "GET" && url.pathname === "/api/v1/explorer") {
+    const params = url.searchParams;
+    const scope = parseContentScope(params, catalog);
+    try {
+      const result = await explore(catalog, scope, params, () => response.destroyed);
+      if (result.bytes) {
+        response.setHeader("content-type", result.type);
+        response.setHeader("content-security-policy", "sandbox; default-src 'none'");
+        if (params.get("op") === "download") {
+          const name = params.get("path")!.split("/").pop()!;
+          response.setHeader("content-disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(name));
+        }
+        response.end(result.bytes);
+        return;
+      }
+      const data = result.data;
+      if ("file" in data && data.file) {
+        const file = data.file;
+        const target = params.get("target") ?? "web";
+        file.version += "-" + (file.document?.revision ?? 0) + "-" + String(file.document?.archived);
+        if (params.get("version") === file.version) {
+          sendJson(response, 200, {data:{unchanged:true}});
+          return;
+        }
+        if (file.kind === "markdown" && target !== "source") {
+          if (target === "terminal") {
+            file.links = collectLinkHrefs(Buffer.from(file.content)).flatMap(href => {
+              const link = explorerLink(params, href, false);
+              const path = link && new URL(link, "http://localhost").searchParams.get("path");
+              return path ? [path] : [];
+            });
+            const rendered = await renderTerminalDocument(file.content, {
+              color: parseRenderBoolean(params.get("color"), "color", false),
+              unicode: parseRenderBoolean(params.get("unicode"), "unicode", true),
+              width: parseWidth(params.get("width")),
+            });
+            file.blocks = rendered.blocks;
+            file.content = sanitizeTerminalText(rendered.output, { preserveSgr: true });
+          } else {
+            const rendered = await renderMarkdownWithSourceMap(file.content, {sanitize:false});
+            file.content = sanitizeRenderedHtml(rendered.html, undefined, new Map(), "", params);
+          }
+        }
+      }
+      sendJson(response, 200, {data});
+    } catch(error) {
+      if (error instanceof HttpError) throw error;
+      if (error instanceof ExplorerError) throw new HttpError(error.status,"explorer_error",error.message);
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") throw new HttpError(404,"missing","File or folder missing");
+      if (code === "EACCES" || code === "EPERM" || code === "ELOOP") throw new HttpError(403,"denied","Access denied");
+      throw new HttpError(422,"unavailable","Cannot preview file or folder");
+    }
+    return;
+  }
 
   const feedbackRouteMatch = url.pathname.match(
     /^\/f\/(feedback-[a-f0-9]{20})$/,
@@ -564,6 +622,9 @@ async function handleRequest(
   }
 
   if (request.method === "POST" && url.pathname === "/api/v1/workspaces") {
+    if (auth.method !== "bearer") {
+      throw new HttpError(403, "forbidden", "Attach folders from the Desk host");
+    }
     const body = await readJson(request);
     if (!isWorkspaceRegistration(body)) {
       throw new HttpError(
@@ -1485,12 +1546,13 @@ function publicWorkspace(
 
 function sanitizeRenderedHtml(
   content: string,
-  document: Document,
+  document: Document | undefined,
   documentTargets: ReadonlyMap<string, string>,
   querySuffix: string,
+  explorer?: URLSearchParams,
 ): string {
   const sourceLinks = new Map(
-    document.sourceLinks.map((link) => [link.href, link]),
+    document?.sourceLinks.map((link) => [link.href, link] as const),
   );
   return sanitizeHtml(content, {
     allowedTags: [
@@ -1550,7 +1612,14 @@ function sanitizeRenderedHtml(
     },
     allowProtocolRelative: false,
     transformTags: {
+      div: (tagName, attribs) => {
+        if (explorer) delete attribs["data-excalidraw-src"];
+        return {tagName, attribs};
+      },
       a: (tagName, attribs) => {
+        if (explorer && attribs.href && !/^(?:https?:|mailto:|#)/i.test(attribs.href)) {
+          return {tagName, attribs:{...attribs,href:explorerLink(explorer,attribs.href,false)}};
+        }
         const link = attribs.href
           ? sourceLinks.get(attribs.href)
           : undefined;
@@ -1564,18 +1633,25 @@ function sanitizeRenderedHtml(
                 ...attribs,
                 href: targetDocumentId
                   ? registeredDocumentRoute(targetDocumentId, link.href, querySuffix)
-                  : documentSourceRoute(document.id, link, querySuffix),
+                  : documentSourceRoute(document!.id, link, querySuffix),
               }
             : attribs,
         };
       },
       img: (tagName, attribs) => {
+        if (explorer) {
+          const src = explorerLink(explorer, attribs.src ?? "", true);
+          if (src && /\.excalidraw$/i.test(attribs.src ?? "")) {
+            return {tagName:"div",attribs:{class:"excalidraw-source","data-excalidraw-src":src}};
+          }
+          return {tagName,attribs:{...attribs,src}};
+        }
         const media = attribs.src
           ? sourceLinks.get(attribs.src)
           : undefined;
         if (media && /\.excalidraw$/i.test(media.workspacePath)) {
           return { tagName: "div", attribs: { class: "excalidraw-source",
-            "data-excalidraw-src": documentMediaRoute(document.id, media, querySuffix),
+            "data-excalidraw-src": documentMediaRoute(document!.id, media, querySuffix),
             "aria-label": attribs.alt ?? "Excalidraw diagram" } };
         }
         return {
@@ -1583,7 +1659,7 @@ function sanitizeRenderedHtml(
           attribs: media
             ? {
                 ...attribs,
-                src: documentMediaRoute(document.id, media, querySuffix),
+                src: documentMediaRoute(document!.id, media, querySuffix),
               }
             : attribs,
         };
@@ -2006,6 +2082,7 @@ function workspaceHtml(pathname: string, title = "mdmaid.desk"): string {
         <span id="pending-decisions" class="pending-decisions" role="status" aria-live="polite" hidden>● waiting for decision = <span id="pending-decisions-count">0</span></span>
         <span id="live-status" class="live offline" role="status" aria-live="polite">○ connecting</span>
         <button id="theme-toggle" class="icon-button" type="button" aria-label="Toggle theme">◐</button>
+        <button id="explore" class="action" type="button">Explorer</button>
       </div>
     </header>
     <div id="workspace" class="workspace">

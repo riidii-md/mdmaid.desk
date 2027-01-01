@@ -414,6 +414,34 @@ Markdown layout, Mermaid diagrams and numbered unified Git diff lines.
 The host application handles scrolling and can render again after a resize.
 Wide blocks retain their width. Input or rendering errors exit nonzero.
 
+### Explore a live folder
+
+On the Desk host, attach a trusted folder or Git checkout once.
+
+```bash
+mdmaid-desk workspace add /path/to/folder --id notes
+```
+
+Choose **Explorer** in the web header or press `e` from the terminal inbox.
+The folder picker includes workspaces with zero documents. When attaching a
+workspace, use `--artifact-root` to limit browsing to a subdirectory. All
+authenticated users of this Desk can read files in the authorized directories,
+including hidden files, credentials and Git metadata. Filters only affect
+visibility. Symlinks and special files cannot be opened.
+
+Use Path to find names and Content for literal text. In the TUI use `r` for
+roots, `/` for paths, `?` for content, `w` to search an expanded folder and `f`
+for filters. Enter opens a row. Tab switches panes. Use `s` for source, `l` for
+links, `b` for Back, `d` for a matching catalog document and `q` for the inbox.
+Browsing leaves queue and review state unchanged.
+
+Explorer refreshes visible folders and the selected file about every two
+seconds. Repeat a search to refresh its results. Choose More to continue
+a partial scan within one minute. Text search skips files over 256 KiB.
+Previews stop at 1 MiB and browser downloads at 16 MiB. For larger files use
+the displayed path. A standalone local desktop TUI can open non-executable
+files with `o`. SSH and shared-daemon sessions use the path instead.
+
 ### Open the terminal workspace
 
 ```bash

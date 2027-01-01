@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -2088,5 +2088,133 @@ test("pins browser modules for the lifetime of a running server", async () => {
     }
   } finally {
     await closeFixture(value);
+  }
+});
+
+test("Explorer keeps files out of the queue and scopes discovery, links and downloads", async () => {
+  const f = await fixture();
+  try {
+    const get = (params: Record<string, string>) =>
+      authorized(f, "/api/v1/explorer?" + new URLSearchParams(params));
+    const roots = (await (await get({ op: "roots" })).json()).data.roots;
+    const root = roots[0].id;
+    const before = f.catalog.listDocuments();
+    await writeFile(join(f.workspace, ".env"), "KEY=needle");
+    await writeFile(join(f.workspace, "blob"), Buffer.from([0, 1, 2]));
+    await symlink(f.root, join(f.workspace, "escape"));
+    const list = (await (await get({ op: "list", root })).json()).data.entries;
+    assert.ok(list.some((e: { path: string }) => e.path === ".env"));
+    const file = (
+      await (await get({ op: "read", root, path: "plan.md" })).json()
+    ).data.file;
+    assert.equal(file.document.id, f.document.id);
+    assert.doesNotMatch(file.content, /<script>|javascript:/);
+    assert.match(file.content, /explorer/);
+    const terminal = (await (await get({
+      op:"read", root, path:"plan.md", target:"terminal", width:"60", color:"true"
+    })).json()).data.file;
+    const native = (await (await authorized(f,
+      `/api/v1/documents/${f.document.id}/render?target=terminal&width=60&color=true&overflow=scroll`
+    )).json()).data;
+    assert.deepEqual(terminal.blocks, native.blocks);
+    assert.equal(terminal.content, native.content);
+    const search = (await (await get({ op: "text", root, q: "needle" })).json())
+      .data;
+    assert.equal(search.entries[0].path, ".env");
+    assert.equal(search.entries[0].line, 1);
+    assert.ok(search.skipped.binary);
+    assert.equal(
+      (await (await get({ op: "read", root, path: "blob" })).json()).data.file
+        .kind,
+      "binary",
+    );
+    for (const op of ["list", "read", "download", "media", "text", "path"]) {
+      for (const path of [
+        "../catalog.sqlite3",
+        "escape/catalog.sqlite3",
+        "/etc/passwd",
+      ]) {
+        assert.ok(
+          (await get({ op, root, path, q: "x" })).status >= 400,
+          op + path,
+        );
+      }
+    }
+    assert.deepEqual(f.catalog.listDocuments(), before);
+  } finally {
+    await closeFixture(f);
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("Explorer paginates empty workspaces, scopes filters and rejects browser grants", async () => {
+  const f = await fixture();
+  try {
+    const base = join(f.root, "empty");
+    await mkdir(base);
+    await f.catalog.addWorkspace({
+      id: "empty",
+      name: "Empty",
+      root: base,
+      artifactRoots: [base],
+    });
+    await writeFile(join(base, ".gitignore"), "secret.txt\n");
+    await writeFile(join(base, "secret.txt"), "only here");
+    await writeFile(join(base, "large.txt"), Buffer.alloc(1024 * 1024 + 1, 65));
+    await Promise.all(
+      Array.from({ length: 101 }, (_, i) =>
+        writeFile(join(base, i + ".txt"), "sample"),
+      ),
+    );
+    const get = async (params: Record<string, string>) =>
+      (
+        await (
+          await authorized(f, "/api/v1/explorer?" + new URLSearchParams(params))
+        ).json()
+      ).data;
+    const root = (await get({ op: "roots" })).roots.find(
+      (r: { label: string }) => r.label.startsWith("Empty"),
+    ).id;
+    const first = await get({ root, op: "list" });
+    assert.equal(first.entries.length, 100);
+    const next = await get({ root, op: "list", cursor: first.cursor });
+    assert.equal(next.entries.length, 4);
+    assert.equal(
+      (await get({ root, op: "path", q: "secret", hide: "i" })).entries.length,
+      0,
+    );
+    assert.equal(
+      (await get({ root, op: "path", q: "secret" })).entries.length,
+      1,
+    );
+    assert.equal(
+      (await get({ root, op: "read", path: "large.txt" })).file.kind,
+      "large",
+    );
+    const download = await authorized(
+      f,
+      "/api/v1/explorer?" +
+        new URLSearchParams({ root, op: "download", path: "secret.txt" }),
+    );
+    assert.match(
+      download.headers.get("content-disposition") ?? "",
+      /^attachment/,
+    );
+    assert.equal(await download.text(), "only here");
+    const bootstrap = await fetch(f.server.webUrl, { redirect: "manual" });
+    const cookie = bootstrap.headers.get("set-cookie")!.split(";")[0]!;
+    const denied = await fetch(new URL("/api/v1/workspaces", f.server.url), {
+      method: "POST",
+      headers: {
+        cookie,
+        origin: f.server.url,
+        "content-type": "application/json",
+      },
+      body: "{}",
+    });
+    assert.equal(denied.status, 403);
+  } finally {
+    await closeFixture(f);
+    await rm(f.root, { recursive: true, force: true });
   }
 });
